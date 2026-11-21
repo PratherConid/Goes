@@ -62,6 +62,11 @@ struct RootSettings {
     float fpu_reduction_max = 0.0f;       // rootFpuReductionMax
     float forced_playouts_coeff = 0.0f;   // rootDesiredPerChildVisitsCoeff
     float move_temperature = 0.0f;        // temperature on the play-selection values; ~0 = argmax
+
+    // KataGo's root settings outside self-play (cpp/program/setup.cpp's defaults): no noise or
+    // forced playouts, root policy temperature 1, rootFpuReductionMax 0.1. Used by goes_server and
+    // goes_match.
+    static RootSettings play(int visits, float move_temperature);
 };
 
 // A search's outcome. Action vectors are dense over num_stones*N+1 actions (stone-major,

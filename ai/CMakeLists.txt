@@ -92,10 +92,13 @@ target_link_libraries(goes_train goes_core)
 add_executable(goes_server src/server.cpp)
 target_link_libraries(goes_server goes_core)
 
+add_executable(goes_match src/match.cpp)
+target_link_libraries(goes_match goes_core)
+
 # Linux: embed RPATH (not RUNPATH) so that transitive dependencies such as
 # libcupti are found at runtime without setting LD_LIBRARY_PATH.
 if(UNIX AND NOT APPLE)
-    foreach(tgt goes_train goes_server)
+    foreach(tgt goes_train goes_server goes_match)
         target_link_options(${tgt} PRIVATE -Wl,--disable-new-dtags)
     endforeach()
 endif()
@@ -103,7 +106,7 @@ endif()
 # Windows: copy Torch DLLs next to each binary so they can be run in-place
 if(MSVC)
   file(GLOB TORCH_DLLS "${TORCH_INSTALL_PREFIX}/lib/*.dll")
-  foreach(tgt goes_train goes_server)
+  foreach(tgt goes_train goes_server goes_match)
     add_custom_command(TARGET ${tgt} POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${TORCH_DLLS} $<TARGET_FILE_DIR:${tgt}>

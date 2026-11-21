@@ -17,7 +17,7 @@ Four model architectures are available:
 
 `BoardState` otherwise has full feature parity with `shared/boardState.ts`: multi-stone-per-turn offering (`TurnInfo.stones`), protected/friendly stones, per-player and global stone placement limits, `maxPlies`, resignation (permanent — never undone by `withdraw_move()`, and `game_over()` re-checks the resigned set live rather than stamping it onto a move), `komi` (per-player scoring handicap, applied in `compute_winners()` and folded into the per-player totals the search utility compares — see **Search Utility**, below), and `koRule` (both `positional` and `situational` superko are implemented — `HistoryManager`'s `(ply_mod, board)` key collapses `ply_mod` to a constant under `positional`, since two boards are then "the same" purely by content, mirroring `compareState()` skipping the ply-mod comparison in `shared/boardState.ts`). `stoneToPlayerMap` is stone → *set* of players (each mapped player gets a stone's full point value, not split), matching the TypeScript side.
 
-Not ported (no C++ consumer needs it): `GameConfig.players` (the `PlayerInfo` slot assignments) — `parse_game_cfg()` ignores it and `GameConfig::to_json()` omits it, since self-play and the inference server search every player with one model.
+Not ported (no C++ consumer needs it): `GameConfig.players` (the `PlayerInfo` slot assignments) — `parse_game_cfg()` ignores it and `GameConfig::to_json()` omits it, since self-play and the inference server search every player with one model, and `goes_match` assigns its two models to the players itself.
 
 ## Directory Structure
 
@@ -62,10 +62,12 @@ ai/
 │   │   ├── self_play.{h,cpp}           The self-play runner, game records and trajectory replay (see Self-Play)
 │   │   └── replay_buffer.{h,cpp}       The training window over recorded rows (see Training Loop)
 │   └── util/
+│       ├── cli.h                       Command-line helpers shared by goes_train and goes_match
 │       └── sha256.{h,cpp}              Checkpoint-directory hashing (see Checkpoint Directories and Matching)
 ├── src/
 │   ├── train.cpp                       Main training entry point → binary: goes_train
-│   └── server.cpp                      HTTP inference server: POST /move → binary: goes_server
+│   ├── server.cpp                      HTTP inference server: POST /move → binary: goes_server
+│   └── match.cpp                       Model-vs-model matches → binary: goes_match
 ├── analysis.py                         Offline reader for dumped _traj.json trajectories / training logs
 └── checkpoints/                        Saved model weights (created at runtime)
 ```
@@ -252,6 +254,39 @@ ai\build\Release\goes_server --checkpoint-dir ai\checkpoints --port 8765
 
 `goes_server` accepts `--checkpoint-dir PATH` (default `ai/checkpoints`), `--port N` (default `8765`), `--sims N` (default number of MCTS simulations, default `200`, must be `>= 1`), `--temperature F` (default `0.0` = the search's best move) and `--cpu` (force CPU even if CUDA is available). The `GOES_CHECKPOINT_DIR`, `GOES_NUM_SIMS` and `GOES_TEMPERATURE` environment variables override the checkpoint directory, default simulation count and default temperature respectively (they are applied after the flags, so they win).
 
+## Matches
+
+`goes_match` plays two trained models against each other: KataGo's match tool (`cpp/command/match.cpp`, with its `cpp/configs/match_example.cfg` settings) on the self-play structure (see **Self-Play**).
+
+```bash
+ai/build/goes_match --a ai/checkpoints/<tag>/cnn_000328.pt --b ai/checkpoints/<tag>/cnn_000224.pt \
+                    --games 64 --visits 256 --out match.jsonl
+```
+
+- **Models:** `--a` and `--b` are each an `<arch>_<iter>.pt` file in a goes_train checkpoint directory, whose `<arch>_config.json` gives the model's architecture and input descriptor (the two models' may differ) and the game. The two game configs must `weak_equal()`-match, as `goes_server` matches checkpoints (see **Checkpoint Directories and Matching**), and the game must have 2 players; the match plays A's game config.
+- **Pairs:** games `2k` and `2k+1` share a board - the game config's `boardDescr` run with a seed drawn for that pair, so a randomized board program gives every pair a board of its own - with model A as player 1 (moving first) in the first game and as player 2 in the second. Before any game starts, every board is checked against both models' input descriptors.
+- **Batching:** `--concurrent` threads each play one game at a time, searching sequentially, and each model has its own `NNServer` (see **Self-Play**), which batches that model's requests from every game in progress - more concurrent games give larger batches. With `--gpus`, each model has a copy on every listed GPU.
+- **Search:** `goes_server`'s play-mode settings (`SearchParams::server()`, `RootSettings::play()` - see **Search**) with `--visits` per move. The move is sampled from the play-selection values at a temperature decaying from `--temperature-early` to `--temperature` on self-play's schedule (KataGo's `chosenMoveTemperatureEarly`/`chosenMoveTemperature`), which varies the games. A game ends as games normally do, or is scored as it stands after `--max-plies`. KataGo's resignation and komi adjustment are left out.
+- **Output:** one line per finished game (`--verbosity 1`), then A's win-loss-tie record as each player, its score (wins plus half the ties, with a 95% normal-approximation interval), the Elo difference that score implies, A's mean margin in final totals, and each model's network batch stats. `--out PATH` writes one JSON object per finished game: `{"game", "boardSeed", "N", "aPlayer", "plies", "winners", "totals", "aOutcome", "moves"}`, with `moves` as flat actions (see **Policy Head and Action Space**) and `aOutcome` 1, -1 or 0 for an A win, loss or tie.
+- `--seed` fixes the boards and the searches' random streams, but a model's outputs depend slightly on which other positions share their batch, so a rerun needn't repeat its games exactly.
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--a PATH`, `--b PATH` | _(required)_ | The two model files |
+| `--games N` | `64` | Games to play |
+| `--visits N` | `500` | Visits per search (KataGo's `maxVisits`) |
+| `--temperature-early F` | `0.6` | Move temperature at the start of a game |
+| `--temperature F` | `0.2` | Move temperature it decays to (half-life 19 plies, scaled by `19/sqrt(N)`) |
+| `--max-plies N` | `1200` | Plies after which a game is scored as it stands (KataGo's `maxMovesPerGame`); the game config's `maxPlies` applies if tighter |
+| `--concurrent N` | `64` | Games played at once, one thread each |
+| `--nn-server-threads N` | one per device | Threads evaluating each model's network requests |
+| `--nn-max-batch N` | `128` | Most network requests evaluated as one batch |
+| `--gpus LIST` | `cuda:0` | CUDA devices; each model's network server thread `i` uses the `(i mod count)`-th |
+| `--cpu` | off | Force CPU even if CUDA is available |
+| `--seed N` | random | Seed for the boards and searches |
+| `--out PATH` | _(none)_ | Write one JSON line per finished game |
+| `--verbosity N` | `1` | `0` = summary only, `1` = per-game lines |
+
 ## Key Flags
 
 | Flag | Default | Description |
@@ -397,17 +432,17 @@ KataGo features left out because they don't fit Goes' rules engine or would chan
 
 ## Search
 
-`MCTS::search()` (`ai/src/mcts/mcts.cpp`) searches one root, one leaf at a time, getting each new leaf's network outputs from an `NNQuery` - in self-play the shared `NNServer` (see **Self-Play**), in the server a direct one-position call. Each node keeps search averages of every player's utility (see **Search Utility**), its square (for LCB), the win term, and the rank head's pair-outcome probabilities, its own evaluation counted as its first visit. A terminal position is scored exactly instead of by the network. Every root's tree is searched with one model.
+`MCTS::search()` (`ai/src/mcts/mcts.cpp`) searches one root, one leaf at a time, getting each new leaf's network outputs from an `NNQuery` - in self-play the shared `NNServer` (see **Self-Play**), in `goes_match` the `NNServer` of the model to move (see **Matches**), in the server a direct one-position call. Each node keeps search averages of every player's utility (see **Search Utility**), its square (for LCB), the win term, and the rank head's pair-outcome probabilities, its own evaluation counted as its first visit. A terminal position is scored exactly instead of by the network. Every root's tree is searched with one model.
 
 The settings come from KataGo (`SearchParams::self_play()` = its self-play config, `cpp/configs/training/selfplay1.cfg`; `SearchParams::server()` = the values it plays with outside self-play, `cpp/program/setup.cpp`'s defaults - only the parameter values are taken, not KataGo's engine protocol):
 
 - **PUCT**: a child's value is `Q + c · sqrt(N + 0.01) · P / (1 + n)`, with `c = cpuct + cpuct_log · log((N + 500) / 500)` (self-play: `--c-puct` 1.1, no log growth; server: 1.0 + 0.45 log growth).
-- **First-play urgency**: an unvisited child is valued at the parent's value - its search average blended toward its own evaluation the less of its prior mass has been visited (weight `min(1, visited_mass²)`) - minus `0.2 · sqrt(visited_mass)` (at the root: 0 in a full self-play search, 0.1 in the server; a cheap self-play search keeps 0.2).
+- **First-play urgency**: an unvisited child is valued at the parent's value - its search average blended toward its own evaluation the less of its prior mass has been visited (weight `min(1, visited_mass²)`) - minus `0.2 · sqrt(visited_mass)` (at the root: 0 in a full self-play search, 0.1 in the server and `goes_match`; a cheap self-play search keeps 0.2).
 - **Root policy**: raised to `1/T` with `T` decaying from 1.25 to 1.1 over the game (full self-play searches), then mixed 25/75 with Dirichlet noise over the legal moves whose concentrations sum to 10.83 - half spread uniformly, half by how far each move's log-policy sits above the mean.
 - **Forced playouts**: in full self-play searches, a root child below `sqrt(2 · P · N)` visits is always explored next.
 - **Score centre**: after a 10-visit pre-search, the dynamic score centre is re-read from the root's own search average (see **Search Utility**).
-- **Play-selection values** (the policy target, and what the move is chosen from): each visited root child's visit count, with every child but the most stably explored one cut back to the visits PUCT would have given it had it known the final values (this removes forced playouts), the child with the best lower confidence bound (5 stdevs, with a small max-variance prior) raised enough to outrank every child it beats on LCB, and values below 1 visit (at most max/64) dropped. Self-play uses LCB only for the policy target, the server also for the move.
-- **Move choice**: sampled from the play-selection values raised to `1/T`. In self-play, `T` decays from 0.75 to 0.15 with a half-life of 19 plies scaled by `19/sqrt(N)` (`interpolate_early()`); the server uses the request's `temperature` (0 = argmax).
+- **Play-selection values** (the policy target, and what the move is chosen from): each visited root child's visit count, with every child but the most stably explored one cut back to the visits PUCT would have given it had it known the final values (this removes forced playouts), the child with the best lower confidence bound (5 stdevs, with a small max-variance prior) raised enough to outrank every child it beats on LCB, and values below 1 visit (at most max/64) dropped. Self-play uses LCB only for the policy target, the server and `goes_match` also for the move.
+- **Move choice**: sampled from the play-selection values raised to `1/T`. In self-play, `T` decays from 0.75 to 0.15 with a half-life of 19 plies scaled by `19/sqrt(N)` (`interpolate_early()`); `goes_match` decays it from 0.6 to 0.2 on the same schedule (KataGo's match settings); the server uses the request's `temperature` (0 = argmax).
 
 ## Self-Play
 

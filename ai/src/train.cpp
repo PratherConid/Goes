@@ -16,6 +16,7 @@
 #include "training/checkpoint_files.h"
 #include "training/self_play.h"
 #include "training/replay_buffer.h"
+#include "util/cli.h"
 #include "util/sha256.h"
 #include <torch/torch.h>
 #include <algorithm>
@@ -154,25 +155,6 @@ static void print_usage(const char* prog) {
               << "  --linear-move-bound K1 K2 End games after Uniform(K1,K2)*N plies, resampled per game\n"
               << "  --cpu                     Force CPU even if CUDA is available\n"
               << "  --verbosity N             0=silent, 1=per-game, >=2=network batch stats (default: 1)\n";
-}
-
-// The comma-separated integers of `flag`'s `value`, each >= `min`; exits on anything else.
-static std::vector<int> parse_int_list(const std::string& flag, const std::string& value, int min) {
-    std::vector<int> out;
-    std::stringstream list(value);
-    std::string item;
-    while (std::getline(list, item, ',')) {
-        size_t used = 0;
-        int v = min - 1;
-        try { v = std::stoi(item, &used); } catch (const std::exception&) {}
-        if (v < min || used != item.size()) {
-            std::cerr << flag << " expects comma-separated integers >= " << min << ", got '" << item << "'\n";
-            std::exit(1);
-        }
-        out.push_back(v);
-    }
-    if (out.empty()) { std::cerr << flag << " needs at least one value\n"; std::exit(1); }
-    return out;
 }
 
 static Args parse_args(int argc, char* argv[]) {

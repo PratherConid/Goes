@@ -19,6 +19,14 @@ SearchParams SearchParams::server() {
     return p;
 }
 
+RootSettings RootSettings::play(int visits, float move_temperature) {
+    RootSettings rs;
+    rs.visits = visits;
+    rs.fpu_reduction_max = 0.1f;
+    rs.move_temperature = move_temperature;
+    return rs;
+}
+
 float interpolate_early(float halflife, float early, float late, int ply, int N) {
     double halflives = static_cast<double>(ply) / halflife * 19.0 / std::sqrt(static_cast<double>(N));
     return static_cast<float>(late + (early - late) * std::pow(0.5, halflives));

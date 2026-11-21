@@ -381,17 +381,13 @@ static std::pair<std::string, SessionState*> advance_session(ServerState& ss, co
     return {session_id, sess};
 }
 
-// Searches `sess`'s position with KataGo's play-mode search settings: no root noise, a small root
-// FPU reduction, and the move chosen from the LCB-adjusted play-selection values at the request's
-// temperature.
+// Searches `sess`'s position with KataGo's play-mode search settings (RootSettings::play(),
+// SearchParams::server()), the move chosen from the LCB-adjusted play-selection values at the
+// request's temperature.
 static SearchResult search_move(AnyModel& model, const SessionState& sess, const MoveRequest& req) {
-    RootSettings root;
-    root.visits = req.num_sims;
-    root.fpu_reduction_max = 0.1f;
-    root.move_temperature = req.temperature;
     Evaluator evaluator = make_evaluator(model);
     MCTS mcts(SearchParams::server(), std::random_device{}());
-    return mcts.search(*sess.state, root, [&](const BoardState& s) {
+    return mcts.search(*sess.state, RootSettings::play(req.num_sims, req.temperature), [&](const BoardState& s) {
         return evaluate_rows(evaluator, {&s}, sess.game_input)[0];
     });
 }
