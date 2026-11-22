@@ -255,8 +255,8 @@ template <class... Parts>
 // ── Model factory ─────────────────────────────────────────────────────────────
 
 // The architecture actually used: CNN/UNet need a 2D integer embedding (emb_dim == 2), which "auto"
-// prefers; otherwise the GNN. The Transformer is topology-agnostic. Throws if the game config or
-// --conn-px doesn't fit it.
+// prefers; otherwise the GNN. The Transformer needs an embedding (emb_dim > 0). Throws if the board,
+// the game config or --conn-px doesn't fit it.
 static std::string effective_arch(const Args& args, const GameConfig& game_cfg, unsigned emb_dim) {
     bool grid2d = emb_dim == 2;
     std::string arch;
@@ -265,7 +265,12 @@ static std::string effective_arch(const Args& args, const GameConfig& game_cfg, 
             fail("--net-arch ", args.net_arch, " is not supported for board description '", game_cfg.board_descr,
                  "' (emb_dim=", emb_dim, "): it needs a 2D grid embedding.");
         arch = args.net_arch;
-    } else if (args.net_arch == "gnn" || args.net_arch == "transformer") {
+    } else if (args.net_arch == "transformer") {
+        if (emb_dim == 0)
+            fail("--net-arch transformer is not supported for board description '", game_cfg.board_descr,
+                 "' (emb_dim=0): it needs an embedding.");
+        arch = args.net_arch;
+    } else if (args.net_arch == "gnn") {
         arch = args.net_arch;
     } else if (args.net_arch == "auto") {
         arch = grid2d ? "cnn" : "gnn";

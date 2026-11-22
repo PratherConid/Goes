@@ -42,8 +42,10 @@ TORCH_MODULE(TransformerBlock);
 //          depend on the board's own N. encoder_in/encoder_out (num_slots*feature_dim -> D -> D)
 //          embeds the current ply only; hist_encoder_in/hist_encoder_out
 //          (num_slots*history_feature_dim -> D -> D) embeds every past ply, with the SAME shared
-//          weights applied to each one. Both land in the same D-dim space. Topology-agnostic (no
-//          adjacency/shape assumption - works for any board type identically).
+//          weights applied to each one. Both land in the same D-dim space. No adjacency
+//          assumption, but an embedding is required (embDim > 0): its slots are cells of the
+//          sideLens box, so a slot is the same board position on every board the model runs on,
+//          as the per-slot encoder/decoder weights need.
 // History set: every PAST state's (D,) embedding (from hist_encoder_in/hist_encoder_out) forms an
 //          unordered set, used as-is (no self-attention refinement pass) - permutation-EQUIVARIANT
 //          (no positional/recency signal ever added), so the set stays order-symmetric by

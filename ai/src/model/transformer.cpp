@@ -29,6 +29,8 @@ TransformerImpl::TransformerImpl(const TransformerConfig& cfg, int num_stones, i
     : cfg_(cfg), num_slots_(num_node_slots(cfg.input_descr)),
       history_feature_dim_(cfg_.history_descr.at("totalDims").get<int>())
 {
+    if (cfg_.input_descr.at("embDim").get<unsigned>() == 0)
+        throw std::runtime_error("Transformer requires an embedding (embDim > 0), got embDim=0");
     if (cfg_.hidden_dim % kNumHeads != 0)
         throw std::runtime_error("Transformer: hidden_dim " + std::to_string(cfg_.hidden_dim) +
                                  " must be divisible by its " + std::to_string(kNumHeads) + " attention heads");
