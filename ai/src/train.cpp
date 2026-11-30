@@ -52,6 +52,8 @@ struct Args {
     int unet2d_hidden_dim = 16;
     int cnn2d_hidden_dim = 64;
     int cnn2d_conv_size = 3;
+    int cnn3d_hidden_dim = 64;
+    int cnn3d_conv_size = 3;
     int transformer_hidden_dim = 128;
     int num_layers = 9;
     int num_attn_layers = 8;
@@ -85,7 +87,7 @@ struct Args {
     std::optional<double> embed_scale;               // grid points per embedding unit; default 1
     std::optional<std::vector<unsigned>> side_lens;  // default: grid_side_lens(bc.emb, embed_scale)
     std::optional<int> n_bound;                      // overrides num_cells(side_lens)
-    std::optional<int> conn_px;                      // the connImg block's cube side; CNN2D/UNet2D only
+    std::optional<int> conn_px;                      // the connImg block's cube side; CNNs/UNet2D only
     bool cpu = false;
     int verbosity = 1;
     std::optional<std::pair<float, float>> linear_move_bound;
@@ -100,11 +102,14 @@ static void print_usage(const char* prog) {
               << "                            forcedPassOnly requires --net-arch transformer\n"
               << "  --board-config PATH       A board-only cleg program file (e.g. under public/board_presets/)\n"
               << "                            replacing --game-config's boardDescr\n"
-              << "  --net-arch auto|cnn2d|unet2d|gnn|transformer  Network architecture (default: auto)\n"
+              << "  --net-arch NAME           auto|cnn2d|cnn3d|unet2d|gnn|transformer (default: auto, which picks\n"
+              << "                            cnn2d for a 2D embedding, cnn3d for a 3D one, else gnn)\n"
               << "  --gnn-hidden-dim N        GNN hidden dimension (default: 128)\n"
               << "  --unet2d-hidden-dim N     UNet2D hidden dimension (default: 16)\n"
               << "  --cnn2d-hidden-dim N      CNN2D hidden dimension (default: 64)\n"
               << "  --cnn2d-conv-size N       CNN2D kernel size, odd and > 1 (default: 3)\n"
+              << "  --cnn3d-hidden-dim N      CNN3D hidden dimension (default: 64)\n"
+              << "  --cnn3d-conv-size N       CNN3D kernel size, odd and > 1 (default: 3)\n"
               << "  --transformer-hidden-dim N  Transformer hidden dimension (default: 128)\n"
               << "  --num-layers N            GNN message-passing layers (default: 9)\n"
               << "  --num-attn-layers N       Transformer cross-attention layers (default: 8)\n"
@@ -118,9 +123,9 @@ static void print_usage(const char* prog) {
               << "  --n-bound N               The node bound sizing the liberty/groupSize features, >= the\n"
               << "                            board's node count (default: the product of the side lengths;\n"
               << "                            this or --side-lens is required for a board without an embedding)\n"
-              << "  --conn-px N               CNN2D/UNet2D only: add the connImg features - each grid point's\n"
-              << "                            cube of N pixels per side of the board's edges, drawn anti-aliased\n"
-              << "                            on the N-times-finer grid (default: 0, none)\n"
+              << "  --conn-px N               CNN2D/CNN3D/UNet2D only: add the connImg features - each grid\n"
+              << "                            point's cube of N pixels per side of the board's edges, drawn\n"
+              << "                            anti-aliased on the N-times-finer grid (default: 0, none)\n"
               << "  --iterations N            Self-play/train/export cycles (default: 200)\n"
               << "  --saves-every N           Keep the exported model file of every Nth iteration and of\n"
               << "                            iteration --iterations (default: 8)\n"
@@ -170,6 +175,10 @@ static Args parse_args(int argc, char* argv[]) {
     auto positive = [](const std::string& flag, double v) {
         if (v <= 0) { std::cerr << flag << " must be > 0 (got " << v << ")\n"; std::exit(1); }
     };
+    auto conv_size = [](const std::string& flag, int v) {
+        if (v <= 1 || v % 2 == 0) { std::cerr << flag << " must be an odd integer > 1 (got " << v << ")\n"; std::exit(1); }
+        return v;
+    };
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--help" || a == "-h") { print_usage(argv[0]); std::exit(0); }
@@ -179,13 +188,9 @@ static Args parse_args(int argc, char* argv[]) {
         else if (a == "--gnn-hidden-dim") args.gnn_hidden_dim = std::stoi(need(i));
         else if (a == "--unet2d-hidden-dim") args.unet2d_hidden_dim = std::stoi(need(i));
         else if (a == "--cnn2d-hidden-dim") args.cnn2d_hidden_dim = std::stoi(need(i));
-        else if (a == "--cnn2d-conv-size") {
-            args.cnn2d_conv_size = std::stoi(need(i));
-            if (args.cnn2d_conv_size <= 1 || args.cnn2d_conv_size % 2 == 0) {
-                std::cerr << "--cnn2d-conv-size must be an odd integer > 1 (got " << args.cnn2d_conv_size << ")\n";
-                std::exit(1);
-            }
-        }
+        else if (a == "--cnn2d-conv-size") args.cnn2d_conv_size = conv_size(a, std::stoi(need(i)));
+        else if (a == "--cnn3d-hidden-dim") args.cnn3d_hidden_dim = std::stoi(need(i));
+        else if (a == "--cnn3d-conv-size") args.cnn3d_conv_size = conv_size(a, std::stoi(need(i)));
         else if (a == "--transformer-hidden-dim") args.transformer_hidden_dim = std::stoi(need(i));
         else if (a == "--num-layers") args.num_layers = std::stoi(need(i));
         else if (a == "--num-attn-layers") args.num_attn_layers = std::stoi(need(i));
@@ -259,16 +264,21 @@ template <class... Parts>
 
 // ── Model factory ─────────────────────────────────────────────────────────────
 
-// The architecture actually used: CNN2D/UNet2D need a 2D embedding (emb_dim == 2), which "auto"
-// prefers; otherwise the GNN. The Transformer needs an embedding (emb_dim > 0). Throws if the board,
-// the game config or --conn-px doesn't fit it.
+// The architecture actually used: CNN2D/UNet2D need a 2D embedding (emb_dim == 2) and CNN3D a 3D
+// one, which "auto" prefers; otherwise the GNN. The Transformer needs an embedding (emb_dim > 0).
+// Throws if the board, the game config or --conn-px doesn't fit it.
 static std::string effective_arch(const Args& args, const GameConfig& game_cfg, unsigned emb_dim) {
-    bool grid2d = emb_dim == 2;
+    bool grid2d = emb_dim == 2, grid3d = emb_dim == 3;
     std::string arch;
     if (args.net_arch == "cnn2d" || args.net_arch == "unet2d") {
         if (!grid2d)
             fail("--net-arch ", args.net_arch, " is not supported for board description '", game_cfg.board_descr,
                  "' (emb_dim=", emb_dim, "): it needs a 2D grid embedding.");
+        arch = args.net_arch;
+    } else if (args.net_arch == "cnn3d") {
+        if (!grid3d)
+            fail("--net-arch cnn3d is not supported for board description '", game_cfg.board_descr,
+                 "' (emb_dim=", emb_dim, "): it needs a 3D grid embedding.");
         arch = args.net_arch;
     } else if (args.net_arch == "transformer") {
         if (emb_dim == 0)
@@ -278,16 +288,16 @@ static std::string effective_arch(const Args& args, const GameConfig& game_cfg, 
     } else if (args.net_arch == "gnn") {
         arch = args.net_arch;
     } else if (args.net_arch == "auto") {
-        arch = grid2d ? "cnn2d" : "gnn";
+        arch = grid2d ? "cnn2d" : grid3d ? "cnn3d" : "gnn";
     } else {
-        fail("unknown --net-arch '", args.net_arch, "'. Valid: auto, cnn2d, unet2d, gnn, transformer.");
+        fail("unknown --net-arch '", args.net_arch, "'. Valid: auto, cnn2d, cnn3d, unet2d, gnn, transformer.");
     }
     // With forced_pass_only, the game's end depends on the full move history, which only the
     // history-aware Transformer sees.
     if (game_cfg.forced_pass_only && arch != "transformer")
         fail("forced_pass_only=true requires --net-arch transformer (got '", arch, "').");
     if (args.conn_px && (arch == "gnn" || arch == "transformer"))
-        fail("--conn-px only applies to the CNN2D/UNet2D (got '", arch, "')");
+        fail("--conn-px only applies to the CNN2D/CNN3D/UNet2D (got '", arch, "')");
     return arch;
 }
 
@@ -351,6 +361,7 @@ static std::unique_ptr<ModelConfig> make_model_config(const Args& args, const st
                                            args.conn_px.value_or(0));
     int in_dim = input_descr.at("totalDims").get<int>();
     if (arch == "cnn2d") return std::make_unique<CNN2DConfig>(in_dim, args.cnn2d_hidden_dim, input_descr, args.cnn2d_conv_size);
+    if (arch == "cnn3d") return std::make_unique<CNN3DConfig>(in_dim, args.cnn3d_hidden_dim, input_descr, args.cnn3d_conv_size);
     if (arch == "unet2d") return std::make_unique<UNet2DConfig>(in_dim, args.unet2d_hidden_dim, input_descr);
     if (arch == "transformer")
         return std::make_unique<TransformerConfig>(in_dim, args.transformer_hidden_dim, args.num_attn_layers,

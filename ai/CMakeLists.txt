@@ -73,6 +73,7 @@ add_library(goes_core STATIC
   src/model/gnn.cpp
   src/model/unet2d.cpp
   src/model/cnn2d.cpp
+  src/model/cnn3d.cpp
   src/model/transformer.cpp
   src/model/heads.cpp
   src/mcts/mcts.cpp
