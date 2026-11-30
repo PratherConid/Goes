@@ -8,8 +8,8 @@
 #include <vector>
 #include <utility>
 
-// Plain residual CNN for policy + per-location ownership estimation on boards
-// with a 2D embedding. Unlike UNet, there is no pooling/downsampling:
+// Plain residual 2D CNN for policy + per-location ownership estimation on boards
+// with a 2D embedding. Unlike UNet2D, there is no pooling/downsampling:
 // every block operates at the input descriptor's sideLens (no power-of-two
 // padding either).
 //
@@ -18,7 +18,7 @@
 // features_to_grid) to hidden_dim once, up front - so every block afterward
 // operates at a constant hidden_dim width on both sides of its residual
 // shortcut, which is then a plain identity add (no channel-matching needed
-// anywhere in the block loop, unlike UNet's per-level clip/zero-pad).
+// anywhere in the block loop, unlike UNet2D's per-level clip/zero-pad).
 //
 // Blocks: max(grid_w_, grid_h_) blocks, each two cfg.conv_size×cfg.conv_size
 // convs (no normalization, "same" padding = conv_size/2 so spatial dims
@@ -26,19 +26,19 @@
 // from the block's input to its output.
 // Heads: OutputHeads (heads.h) over the final block output at every slot.
 // Requires the input descriptor's embDim == 2.
-struct CNNImpl : torch::nn::Module {
+struct CNN2DImpl : torch::nn::Module {
     torch::nn::Conv2d input_proj{nullptr};       // 1x1 conv: feature_dim+1 -> hidden_dim
     std::vector<torch::nn::Sequential> blocks_;  // [k=0..num_blocks_-1]: Conv->ReLU->Conv (cfg.conv_size)
     OutputHeads heads;
 
-    CNNConfig cfg_;
+    CNN2DConfig cfg_;
     int num_blocks_;
     int grid_h_, grid_w_;  // the input descriptor's sideLens (no padding)
 
     // cfg.feature_dim: per-node feature dimension F (as produced by board_to_features), NOT
     // the number of input channels to input_proj. features_to_grid appends
     // a validity channel, so input_proj actually receives feature_dim + 1 channels.
-    CNNImpl(const CNNConfig& cfg, int num_stones, int num_players);
+    CNN2DImpl(const CNN2DConfig& cfg, int num_stones, int num_players);
 
     // x: (B,S,F), valid: (B,S) → (B,F+1,H,W), the validity channel last
     torch::Tensor features_to_grid(const torch::Tensor& x, const torch::Tensor& valid) const;
@@ -61,4 +61,4 @@ struct CNNImpl : torch::nn::Module {
     ModelOutput evaluate_inputs(const std::vector<const ModelInput*>& inputs);
 };
 
-TORCH_MODULE(CNN);
+TORCH_MODULE(CNN2D);

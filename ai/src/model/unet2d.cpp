@@ -1,4 +1,4 @@
-#include "model/unet.h"
+#include "model/unet2d.h"
 #include <algorithm>
 #include <stdexcept>
 #include <string>
@@ -34,14 +34,14 @@ struct ChannelLayerNormImpl : torch::nn::Module {
 };
 TORCH_MODULE(ChannelLayerNorm);
 
-UNetImpl::UNetImpl(const UNetConfig& cfg, int num_stones, int num_players)
+UNet2DImpl::UNet2DImpl(const UNet2DConfig& cfg, int num_stones, int num_players)
     : cfg_(cfg)
 {
     // Thrown rather than asserted (Release builds compile assert() out): any other embDim would
     // send the side_lens[0]/[1] reads below out of bounds.
     const unsigned emb_dim = cfg.input_descr.at("embDim").get<unsigned>();
     if (emb_dim != 2)
-        throw std::runtime_error("UNet requires a 2D embedding (embDim == 2), got embDim=" + std::to_string(emb_dim));
+        throw std::runtime_error("UNet2D requires a 2D embedding (embDim == 2), got embDim=" + std::to_string(emb_dim));
 
     // Pad the input descriptor's sideLens (the grid NodeSlots index into) up to a
     // square whose side is the least power of two >= both dimensions. Every
@@ -121,7 +121,7 @@ UNetImpl::UNetImpl(const UNetConfig& cfg, int num_stones, int num_players)
     heads.register_on(*this, enc_channels_[0], num_stones, num_players);
 }
 
-torch::Tensor UNetImpl::features_to_grid(const torch::Tensor& x, const torch::Tensor& valid) const {
+torch::Tensor UNet2DImpl::features_to_grid(const torch::Tensor& x, const torch::Tensor& valid) const {
     // Slot s is grid cell (s / W, s % W) (NodeSlots' layout: dimension 0, the column, fastest);
     // the validity channel goes last.
     auto grid = torch::cat({x, valid.unsqueeze(-1)}, -1).permute({0, 2, 1})
@@ -130,7 +130,7 @@ torch::Tensor UNetImpl::features_to_grid(const torch::Tensor& x, const torch::Te
     return torch::constant_pad_nd(grid, {0, side_ - grid_w_, 0, side_ - grid_h_});
 }
 
-ModelOutput UNetImpl::forward(
+ModelOutput UNet2DImpl::forward(
     torch::Tensor x,
     torch::Tensor valid,
     torch::Tensor legal_mask)
@@ -178,11 +178,11 @@ ModelOutput UNetImpl::forward(
     return heads.forward(h_slots, legal_mask);
 }
 
-ModelInput UNetImpl::prepare_input(const BoardState& state, const std::shared_ptr<const GameInput>& game) const {
+ModelInput UNet2DImpl::prepare_input(const BoardState& state, const std::shared_ptr<const GameInput>& game) const {
     return slot_input(state, cfg_.input_descr, game);
 }
 
-ModelOutput UNetImpl::evaluate_inputs(const std::vector<const ModelInput*>& inputs) {
+ModelOutput UNet2DImpl::evaluate_inputs(const std::vector<const ModelInput*>& inputs) {
     torch::NoGradGuard ng;
     auto dev = input_proj->weight.device();
     auto x     = stack_inputs(inputs, &ModelInput::features).to(dev);   // (B, S, F)

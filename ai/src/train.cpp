@@ -49,9 +49,9 @@ struct Args {
     // config's boardDescr, as shared/gameConfig.ts's adoptBoardDescr() does.
     std::string board_config_path;
     int gnn_hidden_dim = 128;
-    int unet_hidden_dim = 16;
-    int cnn_hidden_dim = 64;
-    int cnn_conv_size = 3;
+    int unet2d_hidden_dim = 16;
+    int cnn2d_hidden_dim = 64;
+    int cnn2d_conv_size = 3;
     int transformer_hidden_dim = 128;
     int num_layers = 9;
     int num_attn_layers = 8;
@@ -85,7 +85,7 @@ struct Args {
     std::optional<double> embed_scale;               // grid points per embedding unit; default 1
     std::optional<std::vector<unsigned>> side_lens;  // default: grid_side_lens(bc.emb, embed_scale)
     std::optional<int> n_bound;                      // overrides num_cells(side_lens)
-    std::optional<int> conn_px;                      // the connImg block's cube side; CNN/UNet only
+    std::optional<int> conn_px;                      // the connImg block's cube side; CNN2D/UNet2D only
     bool cpu = false;
     int verbosity = 1;
     std::optional<std::pair<float, float>> linear_move_bound;
@@ -100,11 +100,11 @@ static void print_usage(const char* prog) {
               << "                            forcedPassOnly requires --net-arch transformer\n"
               << "  --board-config PATH       A board-only cleg program file (e.g. under public/board_presets/)\n"
               << "                            replacing --game-config's boardDescr\n"
-              << "  --net-arch auto|cnn|unet|gnn|transformer  Network architecture (default: auto)\n"
+              << "  --net-arch auto|cnn2d|unet2d|gnn|transformer  Network architecture (default: auto)\n"
               << "  --gnn-hidden-dim N        GNN hidden dimension (default: 128)\n"
-              << "  --unet-hidden-dim N       UNet hidden dimension (default: 16)\n"
-              << "  --cnn-hidden-dim N        CNN hidden dimension (default: 64)\n"
-              << "  --cnn-conv-size N         CNN kernel size, odd and > 1 (default: 3)\n"
+              << "  --unet2d-hidden-dim N     UNet2D hidden dimension (default: 16)\n"
+              << "  --cnn2d-hidden-dim N      CNN2D hidden dimension (default: 64)\n"
+              << "  --cnn2d-conv-size N       CNN2D kernel size, odd and > 1 (default: 3)\n"
               << "  --transformer-hidden-dim N  Transformer hidden dimension (default: 128)\n"
               << "  --num-layers N            GNN message-passing layers (default: 9)\n"
               << "  --num-attn-layers N       Transformer cross-attention layers (default: 8)\n"
@@ -118,9 +118,9 @@ static void print_usage(const char* prog) {
               << "  --n-bound N               The node bound sizing the liberty/groupSize features, >= the\n"
               << "                            board's node count (default: the product of the side lengths;\n"
               << "                            this or --side-lens is required for a board without an embedding)\n"
-              << "  --conn-px N               CNN/UNet only: add the connImg features - each grid point's cube of\n"
-              << "                            N pixels per side of the board's edges, drawn anti-aliased on the\n"
-              << "                            N-times-finer grid (default: 0, none)\n"
+              << "  --conn-px N               CNN2D/UNet2D only: add the connImg features - each grid point's\n"
+              << "                            cube of N pixels per side of the board's edges, drawn anti-aliased\n"
+              << "                            on the N-times-finer grid (default: 0, none)\n"
               << "  --iterations N            Self-play/train/export cycles (default: 200)\n"
               << "  --saves-every N           Keep the exported model file of every Nth iteration and of\n"
               << "                            iteration --iterations (default: 8)\n"
@@ -177,12 +177,12 @@ static Args parse_args(int argc, char* argv[]) {
         else if (a == "--board-config") args.board_config_path = need(i);
         else if (a == "--net-arch") args.net_arch = need(i);
         else if (a == "--gnn-hidden-dim") args.gnn_hidden_dim = std::stoi(need(i));
-        else if (a == "--unet-hidden-dim") args.unet_hidden_dim = std::stoi(need(i));
-        else if (a == "--cnn-hidden-dim") args.cnn_hidden_dim = std::stoi(need(i));
-        else if (a == "--cnn-conv-size") {
-            args.cnn_conv_size = std::stoi(need(i));
-            if (args.cnn_conv_size <= 1 || args.cnn_conv_size % 2 == 0) {
-                std::cerr << "--cnn-conv-size must be an odd integer > 1 (got " << args.cnn_conv_size << ")\n";
+        else if (a == "--unet2d-hidden-dim") args.unet2d_hidden_dim = std::stoi(need(i));
+        else if (a == "--cnn2d-hidden-dim") args.cnn2d_hidden_dim = std::stoi(need(i));
+        else if (a == "--cnn2d-conv-size") {
+            args.cnn2d_conv_size = std::stoi(need(i));
+            if (args.cnn2d_conv_size <= 1 || args.cnn2d_conv_size % 2 == 0) {
+                std::cerr << "--cnn2d-conv-size must be an odd integer > 1 (got " << args.cnn2d_conv_size << ")\n";
                 std::exit(1);
             }
         }
@@ -259,13 +259,13 @@ template <class... Parts>
 
 // ── Model factory ─────────────────────────────────────────────────────────────
 
-// The architecture actually used: CNN/UNet need a 2D embedding (emb_dim == 2), which "auto"
+// The architecture actually used: CNN2D/UNet2D need a 2D embedding (emb_dim == 2), which "auto"
 // prefers; otherwise the GNN. The Transformer needs an embedding (emb_dim > 0). Throws if the board,
 // the game config or --conn-px doesn't fit it.
 static std::string effective_arch(const Args& args, const GameConfig& game_cfg, unsigned emb_dim) {
     bool grid2d = emb_dim == 2;
     std::string arch;
-    if (args.net_arch == "cnn" || args.net_arch == "unet") {
+    if (args.net_arch == "cnn2d" || args.net_arch == "unet2d") {
         if (!grid2d)
             fail("--net-arch ", args.net_arch, " is not supported for board description '", game_cfg.board_descr,
                  "' (emb_dim=", emb_dim, "): it needs a 2D grid embedding.");
@@ -278,16 +278,16 @@ static std::string effective_arch(const Args& args, const GameConfig& game_cfg, 
     } else if (args.net_arch == "gnn") {
         arch = args.net_arch;
     } else if (args.net_arch == "auto") {
-        arch = grid2d ? "cnn" : "gnn";
+        arch = grid2d ? "cnn2d" : "gnn";
     } else {
-        fail("unknown --net-arch '", args.net_arch, "'. Valid: auto, cnn, unet, gnn, transformer.");
+        fail("unknown --net-arch '", args.net_arch, "'. Valid: auto, cnn2d, unet2d, gnn, transformer.");
     }
     // With forced_pass_only, the game's end depends on the full move history, which only the
     // history-aware Transformer sees.
     if (game_cfg.forced_pass_only && arch != "transformer")
         fail("forced_pass_only=true requires --net-arch transformer (got '", arch, "').");
     if (args.conn_px && (arch == "gnn" || arch == "transformer"))
-        fail("--conn-px only applies to the CNN/UNet (got '", arch, "')");
+        fail("--conn-px only applies to the CNN2D/UNet2D (got '", arch, "')");
     return arch;
 }
 
@@ -350,8 +350,8 @@ static std::unique_ptr<ModelConfig> make_model_config(const Args& args, const st
     json input_descr = compute_input_descr(game_cfg, emb_dim, bounds.embed_scale, bounds.side_lens, bounds.n_bound,
                                            args.conn_px.value_or(0));
     int in_dim = input_descr.at("totalDims").get<int>();
-    if (arch == "cnn") return std::make_unique<CNNConfig>(in_dim, args.cnn_hidden_dim, input_descr, args.cnn_conv_size);
-    if (arch == "unet") return std::make_unique<UNetConfig>(in_dim, args.unet_hidden_dim, input_descr);
+    if (arch == "cnn2d") return std::make_unique<CNN2DConfig>(in_dim, args.cnn2d_hidden_dim, input_descr, args.cnn2d_conv_size);
+    if (arch == "unet2d") return std::make_unique<UNet2DConfig>(in_dim, args.unet2d_hidden_dim, input_descr);
     if (arch == "transformer")
         return std::make_unique<TransformerConfig>(in_dim, args.transformer_hidden_dim, args.num_attn_layers,
                                                    input_descr, compute_history_descr(game_cfg));

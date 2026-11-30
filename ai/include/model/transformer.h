@@ -31,7 +31,7 @@ TORCH_MODULE(TransformerBlock);
 //
 // Encoders: TWO separate flatten-MLP encoders, since the current ply and past plies use
 //          different-width feature descriptors (see TransformerConfig::input_descr vs
-//          history_descr) - the current ply uses the SAME full descriptor CNN/UNet/GNN do
+//          history_descr) - the current ply uses the SAME full descriptor CNN2D/UNet2D/GNN do
 //          (legalPlace/liberty/groupSize/etc. all included, since only one current state is ever
 //          evaluated at a time - no risk of the same physical position getting different
 //          legalPlace bits across time), while every PAST ply uses a much narrower
@@ -94,7 +94,7 @@ struct TransformerImpl : torch::nn::Module {
     // All in the model's slot space (NodeSlots, model/features.h): hist_x: (B,T,S,F) float32 (T past
     // plies, zero-padded to the batch's own max); hist_mask: (B,T) bool, True = padded/invalid ply;
     // cur_x: (B,S,F) - the current ply; legal_mask: (B,numStones*S+1).
-    // Returns a ModelOutput (model_output.h) - same shapes as CNN/UNet/GNN's forward().
+    // Returns a ModelOutput (model_output.h) - same shapes as CNN2D/UNet2D/GNN's forward().
     ModelOutput forward(
         torch::Tensor hist_x, torch::Tensor hist_mask,
         torch::Tensor cur_x, torch::Tensor legal_mask);
@@ -106,7 +106,7 @@ struct TransformerImpl : torch::nn::Module {
 
     // Evaluates prepared inputs (arbitrary, independently-varying history lengths, zero-padded to
     // the batch's longest) in one forward pass. Returns tensors on the model's device, matching
-    // CNN/GNN/UNet's evaluate_inputs() contract exactly.
+    // CNN2D/GNN/UNet2D's evaluate_inputs() contract exactly.
     ModelOutput evaluate_inputs(const std::vector<const ModelInput*>& inputs);
 };
 

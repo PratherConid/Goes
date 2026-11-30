@@ -13,13 +13,13 @@
 //
 // Base holds only the fields every architecture needs (modelType/featureDim/
 // hiddenDim); architecture-specific fields (e.g. GNNConfig::num_layers) live
-// on the matching subclass below, so e.g. CNNImpl only ever sees the fields
+// on the matching subclass below, so e.g. CNN2DImpl only ever sees the fields
 // it actually uses.
 struct ModelConfig {
-    std::string model_type;  // "cnn" | "unet" | "gnn" | "transformer" - matches the checkpoint filename prefix
+    std::string model_type;  // "cnn2d" | "unet2d" | "gnn" | "transformer" - matches the checkpoint filename prefix
     int feature_dim;
     // Hidden dim of whichever architecture model_type names. train.cpp's Args
-    // keeps one CLI-configurable default per architecture (--cnn-hidden-dim etc.,
+    // keeps one CLI-configurable default per architecture (--cnn2d-hidden-dim etc.,
     // since a training run may target any one of them) but only the one
     // actually trained is persisted here.
     int hidden_dim;
@@ -44,30 +44,30 @@ struct ModelConfig {
     virtual nlohmann::json to_json() const;
 };
 
-// CNN-specific model config. CNN's block count (num_blocks_) is derived from the input
-// descriptor's sideLens at construction time, not user-configurable (see CNNImpl's ctor) - kept as
-// its own type for symmetry with UNetConfig/GNNConfig and so CNNImpl only depends on CNN's own
+// CNN2D-specific model config. CNN2D's block count (num_blocks_) is derived from the input
+// descriptor's sideLens at construction time, not user-configurable (see CNN2DImpl's ctor) - kept as
+// its own type for symmetry with UNet2DConfig/GNNConfig and so CNN2DImpl only depends on CNN2D's own
 // fields.
-struct CNNConfig : ModelConfig {
-    // Convolution kernel size for every conv in every block (see CNNImpl's
+struct CNN2DConfig : ModelConfig {
+    // Convolution kernel size for every conv in every block (see CNN2DImpl's
     // ctor) - must be odd (so "same" padding via conv_size/2 keeps spatial
     // dims exactly unchanged, required for the block's residual add) and > 1
     // (a 1x1 kernel can't be validated the same way and defeats the point of
-    // a spatial conv here) - enforced by train.cpp's --cnn-conv-size parsing.
+    // a spatial conv here) - enforced by train.cpp's --cnn2d-conv-size parsing.
     int conv_size;
 
-    CNNConfig(int feature_dim, int hidden_dim, nlohmann::json input_descr, int conv_size_)
-        : ModelConfig("cnn", feature_dim, hidden_dim, std::move(input_descr)), conv_size(conv_size_) {}
+    CNN2DConfig(int feature_dim, int hidden_dim, nlohmann::json input_descr, int conv_size_)
+        : ModelConfig("cnn2d", feature_dim, hidden_dim, std::move(input_descr)), conv_size(conv_size_) {}
 
     nlohmann::json to_json() const override;
 };
 
-// UNet-specific model config. No additional fields today - UNet's depth is derived from the input
-// descriptor's sideLens, not user-configurable (see UNetImpl's ctor doc comment) - kept as its own
-// type for the same reason as CNNConfig.
-struct UNetConfig : ModelConfig {
-    UNetConfig(int feature_dim, int hidden_dim, nlohmann::json input_descr)
-        : ModelConfig("unet", feature_dim, hidden_dim, std::move(input_descr)) {}
+// UNet2D-specific model config. No additional fields today - UNet2D's depth is derived from the input
+// descriptor's sideLens, not user-configurable (see UNet2DImpl's ctor doc comment) - kept as its own
+// type for the same reason as CNN2DConfig.
+struct UNet2DConfig : ModelConfig {
+    UNet2DConfig(int feature_dim, int hidden_dim, nlohmann::json input_descr)
+        : ModelConfig("unet2d", feature_dim, hidden_dim, std::move(input_descr)) {}
 };
 
 // GNN-specific model config.
@@ -90,7 +90,7 @@ struct TransformerConfig : ModelConfig {
     // Minimal per-ply feature descriptor for PAST plies only (plyMod + stoneOccupancy) - built
     // by compute_history_descr() (model/input_descr.h), independent of compute_input_descr(). The
     // inherited ModelConfig::input_descr is the full descriptor, used for the CURRENT ply only,
-    // same meaning as CNN/UNet/GNN's input_descr. See TransformerImpl's ctor for
+    // same meaning as CNN2D/UNet2D/GNN's input_descr. See TransformerImpl's ctor for
     // how this sizes the separate history-encoder MLP.
     nlohmann::json history_descr;
 
@@ -103,7 +103,7 @@ struct TransformerConfig : ModelConfig {
 };
 
 // Parses a checkpoint's <arch>_config.json modelType/featureDim/hiddenDim/inputDescr keys - plus
-// whichever extra keys the named architecture's own subclass carries (convSize for cnn, numLayers
+// whichever extra keys the named architecture's own subclass carries (convSize for cnn2d, numLayers
 // for gnn, numAttnLayers/historyDescr for transformer) - into the matching concrete subclass,
 // selected by the modelType key. Every key is required; throws on a missing key or an unknown
 // modelType. Call parse_game_cfg (game/game_config.h) on the same JSON separately for the

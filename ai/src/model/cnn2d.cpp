@@ -1,16 +1,16 @@
-#include "model/cnn.h"
+#include "model/cnn2d.h"
 #include <algorithm>
 #include <stdexcept>
 #include <string>
 
-CNNImpl::CNNImpl(const CNNConfig& cfg, int num_stones, int num_players)
+CNN2DImpl::CNN2DImpl(const CNN2DConfig& cfg, int num_stones, int num_players)
     : cfg_(cfg)
 {
     // Thrown rather than asserted (Release builds compile assert() out): any other embDim would
     // send the side_lens[0]/[1] reads below out of bounds.
     const unsigned emb_dim = cfg.input_descr.at("embDim").get<unsigned>();
     if (emb_dim != 2)
-        throw std::runtime_error("CNN requires a 2D embedding (embDim == 2), got embDim=" + std::to_string(emb_dim));
+        throw std::runtime_error("CNN2D requires a 2D embedding (embDim == 2), got embDim=" + std::to_string(emb_dim));
 
     // The grid is the input descriptor's sideLens (no padding), which NodeSlots index into.
     const auto side_lens = cfg.input_descr.at("sideLens").get<std::vector<unsigned>>();
@@ -41,7 +41,7 @@ CNNImpl::CNNImpl(const CNNConfig& cfg, int num_stones, int num_players)
     heads.register_on(*this, cfg_.hidden_dim, num_stones, num_players);
 }
 
-torch::Tensor CNNImpl::features_to_grid(const torch::Tensor& x, const torch::Tensor& valid) const {
+torch::Tensor CNN2DImpl::features_to_grid(const torch::Tensor& x, const torch::Tensor& valid) const {
     // Slot s is grid cell (s / W, s % W) (NodeSlots' layout: dimension 0, the column, fastest);
     // the validity channel goes last.
     auto grid = torch::cat({x, valid.unsqueeze(-1)}, -1).permute({0, 2, 1})
@@ -49,7 +49,7 @@ torch::Tensor CNNImpl::features_to_grid(const torch::Tensor& x, const torch::Ten
     return grid;
 }
 
-ModelOutput CNNImpl::forward(
+ModelOutput CNN2DImpl::forward(
     torch::Tensor x,
     torch::Tensor valid,
     torch::Tensor legal_mask)
@@ -67,11 +67,11 @@ ModelOutput CNNImpl::forward(
     return heads.forward(h_slots, legal_mask);
 }
 
-ModelInput CNNImpl::prepare_input(const BoardState& state, const std::shared_ptr<const GameInput>& game) const {
+ModelInput CNN2DImpl::prepare_input(const BoardState& state, const std::shared_ptr<const GameInput>& game) const {
     return slot_input(state, cfg_.input_descr, game);
 }
 
-ModelOutput CNNImpl::evaluate_inputs(const std::vector<const ModelInput*>& inputs) {
+ModelOutput CNN2DImpl::evaluate_inputs(const std::vector<const ModelInput*>& inputs) {
     torch::NoGradGuard ng;
     auto dev = input_proj->weight.device();
     auto x     = stack_inputs(inputs, &ModelInput::features).to(dev);   // (B, S, F)

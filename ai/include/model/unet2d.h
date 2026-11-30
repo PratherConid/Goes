@@ -16,7 +16,7 @@
 // MaxPool2d(2,2) halves exactly, so no board row/column is ever silently
 // dropped by floor-mode pooling.
 //
-// input_proj (1×1 conv, same role as CNN's/MessagePassingGNN's own
+// input_proj (1×1 conv, same role as CNN2D's/MessagePassingGNN's own
 // input_proj) maps the feature_dim+1 input channels (validity channel
 // included) to hidden_dim once, as a plain embedding step with no residual
 // around it - unlike the repeated encoder/decoder blocks below, it isn't
@@ -43,14 +43,14 @@
 //              contributes one conv's worth of depth at each level).
 // num_layers is not a parameter - depth is determined by grid dimensions.
 // Requires the input descriptor's embDim == 2.
-struct UNetImpl : torch::nn::Module {
+struct UNet2DImpl : torch::nn::Module {
     torch::nn::Conv2d input_proj{nullptr};           // 1x1 conv: feature_dim+1 -> hidden_dim
     std::vector<torch::nn::Sequential> enc_blocks_;  // [k=0..L]: encoder conv groups
     std::vector<torch::nn::Conv2d>     dec_reduce_;  // [k=0..L-1]: C_{k+1}→C_k, 1×1
     std::vector<torch::nn::Sequential> dec_blocks_;  // [k=0..L-1]: decoder conv groups
     OutputHeads heads;
 
-    UNetConfig cfg_;
+    UNet2DConfig cfg_;
     int num_levels_;                            // L+1 (total encoder blocks)
     int grid_h_, grid_w_;                       // the input descriptor's sideLens (before padding)
     int side_;                                  // padded power-of-two square side
@@ -60,7 +60,7 @@ struct UNetImpl : torch::nn::Module {
     // cfg.feature_dim: per-node feature dimension F (as produced by board_to_features), NOT
     // the number of input channels to input_proj. features_to_grid appends
     // a validity channel, so input_proj actually receives feature_dim + 1 channels.
-    UNetImpl(const UNetConfig& cfg, int num_stones, int num_players);
+    UNet2DImpl(const UNet2DConfig& cfg, int num_stones, int num_players);
 
     // x: (B,S,F), valid: (B,S) → (B,F+1,side,side), the validity channel last
     torch::Tensor features_to_grid(const torch::Tensor& x, const torch::Tensor& valid) const;
@@ -83,4 +83,4 @@ struct UNetImpl : torch::nn::Module {
     ModelOutput evaluate_inputs(const std::vector<const ModelInput*>& inputs);
 };
 
-TORCH_MODULE(UNet);
+TORCH_MODULE(UNet2D);

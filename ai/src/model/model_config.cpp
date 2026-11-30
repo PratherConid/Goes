@@ -18,7 +18,7 @@ nlohmann::json GNNConfig::to_json() const {
     return j;
 }
 
-nlohmann::json CNNConfig::to_json() const {
+nlohmann::json CNN2DConfig::to_json() const {
     json j = ModelConfig::to_json();
     j["convSize"] = conv_size;
     return j;
@@ -37,9 +37,9 @@ std::unique_ptr<ModelConfig> parse_model_config(const json& cfg) {
     int feature_dim         = cfg.at("featureDim").get<int>();
     int hidden_dim           = cfg.at("hiddenDim").get<int>();
     json descr               = cfg.at("inputDescr");
-    if (model_type == "cnn")
-        return std::make_unique<CNNConfig>(feature_dim, hidden_dim, descr, cfg.at("convSize").get<int>());
-    if (model_type == "unet") return std::make_unique<UNetConfig>(feature_dim, hidden_dim, descr);
+    if (model_type == "cnn2d")
+        return std::make_unique<CNN2DConfig>(feature_dim, hidden_dim, descr, cfg.at("convSize").get<int>());
+    if (model_type == "unet2d") return std::make_unique<UNet2DConfig>(feature_dim, hidden_dim, descr);
     if (model_type == "transformer")
         return std::make_unique<TransformerConfig>(feature_dim, hidden_dim, cfg.at("numAttnLayers").get<int>(),
                                                      descr, cfg.at("historyDescr"));

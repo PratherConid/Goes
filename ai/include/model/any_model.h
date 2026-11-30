@@ -1,7 +1,7 @@
 #pragma once
 #include "model/gnn.h"
-#include "model/unet.h"
-#include "model/cnn.h"
+#include "model/unet2d.h"
+#include "model/cnn2d.h"
 #include "model/transformer.h"
 #include "model/evaluator.h"
 #include "model/features.h"
@@ -11,17 +11,17 @@
 #include <variant>
 
 // Variant holding either model type; used in both train and server.
-using AnyModel = std::variant<MessagePassingGNN, UNet, CNN, Transformer>;
+using AnyModel = std::variant<MessagePassingGNN, UNet2D, CNN2D, Transformer>;
 
 // A freshly initialized model of the architecture cfg.model_type names; cfg's dynamic type must be
 // that architecture's ModelConfig subclass (as parse_model_config() returns). Throws
-// std::runtime_error if the architecture can't take cfg (e.g. a CNN/UNet descriptor whose embDim
+// std::runtime_error if the architecture can't take cfg (e.g. a CNN2D/UNet2D descriptor whose embDim
 // isn't 2).
 inline AnyModel build_model(const ModelConfig& cfg, int num_stones, int num_players) {
-    if (cfg.model_type == "cnn")
-        return CNN(static_cast<const CNNConfig&>(cfg), num_stones, num_players);
-    if (cfg.model_type == "unet")
-        return UNet(static_cast<const UNetConfig&>(cfg), num_stones, num_players);
+    if (cfg.model_type == "cnn2d")
+        return CNN2D(static_cast<const CNN2DConfig&>(cfg), num_stones, num_players);
+    if (cfg.model_type == "unet2d")
+        return UNet2D(static_cast<const UNet2DConfig&>(cfg), num_stones, num_players);
     if (cfg.model_type == "transformer")
         return Transformer(static_cast<const TransformerConfig&>(cfg), num_stones, num_players);
     if (cfg.model_type == "gnn")
