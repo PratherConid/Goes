@@ -77,32 +77,11 @@ static std::vector<unsigned> scaled_side_lens(const std::vector<unsigned>& side_
 BoardConfig quotient_board(const BoardConfig& bc,
                            const std::vector<std::pair<int,int>>& quot) {
     int N = bc.N;
-    std::vector<int> parent(N);
-    std::iota(parent.begin(), parent.end(), 0);
-
-    std::function<int(int)> find = [&](int x) -> int {
-        while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; }
-        return x;
-    };
-
-    for (auto [a, b] : quot) {
+    for (auto [a, b] : quot)
         always_assert(0 <= a && a < N && 0 <= b && b < N, "quot indices [", a, ", ", b, "] out of bounds for N=", N);
-        int pa = find(a), pb = find(b);
-        if (pa != pb) parent[pa] = pb;
-    }
-
-    std::vector<int> roots(N);
-    for (int i = 0; i < N; i++) roots[i] = find(i);
-    std::vector<int> unique_roots = roots;
-    std::sort(unique_roots.begin(), unique_roots.end());
-    unique_roots.erase(std::unique(unique_roots.begin(), unique_roots.end()),
-                       unique_roots.end());
-    int new_n = static_cast<int>(unique_roots.size());
-
-    std::vector<int> root_to_new(N, -1);
-    for (int i = 0; i < new_n; i++) root_to_new[unique_roots[i]] = i;
-    std::vector<int> node_to_new(N);
-    for (int i = 0; i < N; i++) node_to_new[i] = root_to_new[roots[i]];
+    std::vector<int> node_to_new = union_find_classes(N, quot);
+    int new_n = 0;
+    for (int ni : node_to_new) new_n = std::max(new_n, ni + 1);
 
     // New positions: average of class members, over all emb_dim coordinates.
     std::vector<std::vector<double>> new_embed(new_n, std::vector<double>(bc.emb.emb_dim(), 0.0));
@@ -158,9 +137,8 @@ BoardConfig edge_split(const BoardConfig& bc, int split_n) {
 }
 
 BoardConfig rectify(const BoardConfig& bc) {
-    // A real (always-active) check, not assert(): an emb_dim=0 board (e.g. dodeca/icosa/ap or a
-    // flake - see board_config.h) has no edge directions, and the convex-hull LP would silently
-    // return no edges on 0-dimensional points rather than failing loudly.
+    // A real (always-active) check, not assert(): an emb_dim=0 board has no edge directions, and the
+    // convex-hull LP would silently return no edges on 0-dimensional points rather than failing loudly.
     if (bc.emb.emb_dim() == 0)
         throw std::runtime_error(
             "rectify: requires a real (non-zero) embedding, got emb_dim=0 - this board has no "
@@ -296,9 +274,9 @@ BoardConfig truncate(const BoardConfig& bc) {
 BoardConfig merge_close(const BoardConfig& bc, double dist) {
     always_assert(dist > 0, "dist must be positive, got ", dist);
     // A real (always-active) check, not assert() - merge_close needs real coordinates to compute a
-    // meaningful distance. Left unchecked, an emb_dim=0 board (e.g. dodeca/icosa/ap or a flake -
-    // see board_config.h) makes every pairwise distance compute to 0 (the loop over emb_dim
-    // coordinates never runs), silently collapsing the entire board into one node.
+    // meaningful distance. Left unchecked, an emb_dim=0 board makes every pairwise distance compute to
+    // 0 (the loop over emb_dim coordinates never runs), silently collapsing the entire board into one
+    // node.
     if (bc.emb.emb_dim() == 0)
         throw std::runtime_error(
             "merge_close: requires a real (non-zero) embedding, got emb_dim=0 - this board has no "
@@ -949,8 +927,8 @@ BoardConfig triangular_board(int w) {
 }
 
 // Mirrors shared/boardConfig.ts's sierpinskiRec(), returning (pos, adj, corners) as a tuple.
-static std::tuple<std::vector<std::vector<unsigned>>, std::vector<std::vector<int>>, std::vector<int>>
-sierpinski_rec(int n, const std::vector<std::vector<unsigned>>& corners) {
+static std::tuple<std::vector<std::vector<double>>, std::vector<std::vector<int>>, std::vector<int>>
+sierpinski_rec(int n, const std::vector<std::vector<double>>& corners) {
     int k = static_cast<int>(corners.size()); // dim + 1
     if (n == 1) {
         auto adj = zero_adj(k);
@@ -960,8 +938,8 @@ sierpinski_rec(int n, const std::vector<std::vector<unsigned>>& corners) {
         std::iota(ids.begin(), ids.end(), 0);
         return { corners, adj, ids };
     }
-    auto mid = [](const std::vector<unsigned>& a, const std::vector<unsigned>& b) {
-        std::vector<unsigned> m(a.size());
+    auto mid = [](const std::vector<double>& a, const std::vector<double>& b) {
+        std::vector<double> m(a.size());
         for (size_t d = 0; d < a.size(); d++) m[d] = (a[d] + b[d]) / 2;
         return m;
     };
@@ -969,7 +947,7 @@ sierpinski_rec(int n, const std::vector<std::vector<unsigned>>& corners) {
     std::vector<RawBoard> subs;
     std::vector<std::vector<int>> sub_corners_list;
     for (int k_ = 0; k_ < k; k_++) {
-        std::vector<std::vector<unsigned>> sub_corners_in(k);
+        std::vector<std::vector<double>> sub_corners_in(k);
         for (int p = 0; p < k; p++) sub_corners_in[p] = (p == k_) ? corners[k_] : mid(corners[k_], corners[p]);
         auto [pos, adj, sub_corners] = sierpinski_rec(n - 1, sub_corners_in);
         subs.push_back(RawBoard{ std::move(pos), std::move(adj) });
@@ -998,7 +976,7 @@ BoardConfig sierpinski_simplex_board(double dim_arg, double n_arg) {
     int dim = static_cast<int>(dim_arg), n = static_cast<int>(n_arg);
 
     unsigned side = 1u << (n - 1);
-    std::vector<std::vector<unsigned>> corners(dim + 1, std::vector<unsigned>(dim, 0u));
+    std::vector<std::vector<double>> corners(dim + 1, std::vector<double>(dim, 0.0));
     for (int k = 1; k <= dim; k++) corners[k][k - 1] = side;
 
     auto [pos, adj, outer_corners] = sierpinski_rec(n, corners);
@@ -1118,21 +1096,58 @@ BoardConfig tetrahedron_board() {
     return simplex_board(3, 3, 2);
 }
 
-// Mirrors shared/boardConfig.ts's diamondCubicBoard(), adjacency only (emb_dim=0 - see
-// board_config.h).
+// A board whose TS positions are centered and whose nodes are fixed by its arguments alone, with
+// every axis shifted by its own minimum so it is nonnegative and its box is the positions' own
+// extent (side lengths ceil(extent) + 1). Positions are clamped into it against rounding past it.
+static BoardConfig shifted_board(std::vector<std::vector<int>> adj, std::vector<std::vector<double>> pos) {
+    const size_t dim = pos.empty() ? 0 : pos[0].size();
+    std::vector<unsigned> side_lens(dim);
+    for (size_t k = 0; k < dim; k++) {
+        double lo = pos[0][k], hi = lo;
+        for (const auto& p : pos) { lo = std::min(lo, p[k]); hi = std::max(hi, p[k]); }
+        side_lens[k] = static_cast<unsigned>(std::ceil(hi - lo - 1e-9)) + 1;
+        for (auto& p : pos) p[k] = std::clamp(p[k] - lo, 0.0, side_lens[k] - 1.0);
+    }
+    return make_bc(std::move(adj), std::move(side_lens), std::move(pos));
+}
+
+// Mirrors shared/boardConfig.ts's regularSimplexCoords().
+static std::vector<std::vector<double>> regular_simplex_coords(int dim) {
+    if (dim == 1) return { { -0.5 }, { 0.5 } };
+    auto points = regular_simplex_coords(dim - 1);
+    const double h = std::sqrt((dim + 1) / (2.0 * dim));
+    const double shift = h / (dim + 1);
+    for (auto& p : points) p.push_back(-shift);
+    std::vector<double> apex(dim - 1, 0.0);
+    apex.push_back(h - shift);
+    points.push_back(std::move(apex));
+    return points;
+}
+
+// Mirrors shared/boardConfig.ts's diamondCubicBoard(), shifted to nonnegative positions
+// (shifted_board()).
 BoardConfig diamond_cubic_board(double w) {
     always_assert(is_integer(w) && w >= 1, "w must be a positive integer, got ", w);
     int n = static_cast<int>(w) - 1;
+    const auto corners = regular_simplex_coords(3);
+    auto lattice_pos = [&](int c0, int c1, int c2, int c3) {
+        std::vector<double> p(3);
+        for (int d = 0; d < 3; d++)
+            p[d] = c0 * corners[0][d] + c1 * corners[1][d] + c2 * corners[2][d] + c3 * corners[3][d];
+        return p;
+    };
 
     // flat_key/node_idx: a flat-array stand-in for TS's Map-based nodeIdx.
     int stride = n + 1;
     auto flat_key = [&](int c0, int c1, int c2) { return (c0 * stride + c1) * stride + c2; };
     std::vector<int> node_idx(static_cast<size_t>(stride) * stride * stride, -1);
-    int next_idx = 0;
+    std::vector<std::vector<double>> pos;
     for (int c0 = 0; c0 <= n; c0++)
         for (int c1 = 0; c1 <= n - c0; c1++)
-            for (int c2 = 0; c2 <= n - c0 - c1; c2++)
-                node_idx[flat_key(c0, c1, c2)] = next_idx++;
+            for (int c2 = 0; c2 <= n - c0 - c1; c2++) {
+                node_idx[flat_key(c0, c1, c2)] = static_cast<int>(pos.size());
+                pos.push_back(lattice_pos(c0, c1, c2, n - c0 - c1 - c2));
+            }
     auto node = [&](int c0, int c1, int c2) { return node_idx[flat_key(c0, c1, c2)]; };
 
     std::vector<std::pair<int,int>> edges;
@@ -1145,18 +1160,28 @@ BoardConfig diamond_cubic_board(double w) {
                 int corner[4] = {
                     node(c0 + 1, c1, c2), node(c0, c1 + 1, c2), node(c0, c1, c2 + 1), node(c0, c1, c2),
                 };
-                int hub = next_idx++;
+                int hub = static_cast<int>(pos.size());
+                std::vector<double> centroid(3);
+                for (int d = 0; d < 3; d++) {
+                    double sum = 0;
+                    for (int c : corner) sum += pos[c][d];
+                    centroid[d] = sum / 4;
+                }
+                pos.push_back(std::move(centroid));
                 for (int c : corner) edges.push_back({hub, c});
             }
 
-    int total_n = next_idx;
+    int total_n = static_cast<int>(pos.size());
     auto adj = zero_adj(total_n);
     for (auto& [a, b] : edges) {
         adj[a][b] = 1;
         adj[b][a] = 1;
     }
-    std::vector<std::vector<unsigned>> embed(total_n); // emb_dim=0 - see board_config.h's doc comment
-    return make_bc(std::move(adj), {}, std::move(embed));
+    // Scales every position so the hub-to-corner bonds come out unit length (TS's sqrt(8/3)).
+    const double scale = std::sqrt(8.0 / 3.0);
+    for (auto& p : pos)
+        for (double& x : p) x *= scale;
+    return shifted_board(std::move(adj), std::move(pos));
 }
 
 BoardConfig octahedron_board() {
@@ -1294,15 +1319,23 @@ static std::vector<std::vector<int>> adjacency_at_distance(const std::vector<std
     return adj;
 }
 
-// Mirrors shared/boardConfig.ts's reg120CellBoard(). Coordinates are a `double`-only intermediate
-// (golden-ratio values have no exact-integer analog) and are discarded before returning: the result
-// is emb_dim=0 (see board_config.h).
+// TS's `raw.map(v => v.map(x => x * edgeScale))`, shared by reg_120_cell_board()/reg_600_cell_board().
+static std::vector<std::vector<double>> scaled_positions(const std::vector<std::vector<double>>& raw, double edge_scale) {
+    std::vector<std::vector<double>> pos = raw;
+    for (auto& p : pos)
+        for (double& x : p) x *= edge_scale;
+    return pos;
+}
+
+// Mirrors shared/boardConfig.ts's reg120CellBoard(), shifted to nonnegative positions
+// (shifted_board()).
 BoardConfig reg_120_cell_board() {
     const double PHI = (1.0 + std::sqrt(5.0)) / 2.0;
     const double PHI2 = PHI * PHI;
     const double IPHI = 1.0 / PHI;
     const double IPHI2 = 1.0 / (PHI * PHI);
     const double SQRT5 = std::sqrt(5.0);
+    const double edge_scale = 1.0 / (3.0 - std::sqrt(5.0));
 
     auto raw = signed_permutation_vertices({
         perms_of({0, 0, 2, 2}),
@@ -1314,15 +1347,15 @@ BoardConfig reg_120_cell_board() {
         even_perms_of({IPHI, 1, PHI, 2}),
     });
     auto adj = adjacency_at_distance(raw, (3.0 - std::sqrt(5.0)) * (3.0 - std::sqrt(5.0)));
-    std::vector<std::vector<unsigned>> embed(raw.size()); // emb_dim=0
-    return make_bc(std::move(adj), {}, std::move(embed));
+    return shifted_board(std::move(adj), scaled_positions(raw, edge_scale));
 }
 
-// Mirrors shared/boardConfig.ts's reg600CellBoard() - same double-only-intermediate, emb_dim=0
-// approach as reg_120_cell_board() above.
+// Mirrors shared/boardConfig.ts's reg600CellBoard(), shifted to nonnegative positions
+// (shifted_board()).
 BoardConfig reg_600_cell_board() {
     const double PHI = (1.0 + std::sqrt(5.0)) / 2.0;
     const double IPHI = 1.0 / PHI;
+    const double edge_scale = PHI / 2.0;
 
     auto raw = signed_permutation_vertices({
         perms_of({0, 0, 0, 2}),
@@ -1330,17 +1363,27 @@ BoardConfig reg_600_cell_board() {
         even_perms_of({PHI, 1, IPHI, 0}),
     });
     auto adj = adjacency_at_distance(raw, (2.0 / PHI) * (2.0 / PHI));
-    std::vector<std::vector<unsigned>> embed(raw.size()); // emb_dim=0
-    return make_bc(std::move(adj), {}, std::move(embed));
+    return shifted_board(std::move(adj), scaled_positions(raw, edge_scale));
 }
 
-// Mirrors shared/boardConfig.ts's antiprismBoard(), adjacency only (emb_dim=0 - see
-// board_config.h).
+// Mirrors shared/boardConfig.ts's antiprismBoard(), shifted to nonnegative positions
+// (shifted_board()).
 BoardConfig antiprism_board(int n) {
     always_assert(n >= 3, "n must be at least 3, got ", n);
+    const double pi = std::acos(-1.0);
+    const double R = 1 / (2 * std::sin(pi / n));
+    const double s = std::sin(pi / (2 * n));
+    const double h = 0.5 * std::sqrt(1 - 4 * R * R * s * s);
     int N = 2 * n;
     auto top = [](int k) { return k; };
     auto bot = [n](int k) { return n + k; };
+    std::vector<std::vector<double>> pos(N);
+    for (int k = 0; k < n; k++) {
+        const double top_theta = (2 * pi * k) / n;
+        pos[top(k)] = { R * std::cos(top_theta), R * std::sin(top_theta), h };
+        const double bot_theta = top_theta + pi / n;
+        pos[bot(k)] = { R * std::cos(bot_theta), R * std::sin(bot_theta), -h };
+    }
     auto adj = zero_adj(N);
     auto connect = [&](int i, int j) { adj[i][j] = 1; adj[j][i] = 1; };
     for (int k = 0; k < n; k++) {
@@ -1349,81 +1392,101 @@ BoardConfig antiprism_board(int n) {
         connect(top(k), bot(k));
         connect(top(k), bot((k - 1 + n) % n));
     }
-    std::vector<std::vector<unsigned>> embed(N); // emb_dim=0
-    return make_bc(std::move(adj), {}, std::move(embed));
+    return shifted_board(std::move(adj), std::move(pos));
 }
 
-// Mirrors shared/boardConfig.ts's dodecahedronBoard(), adjacency only (emb_dim=0 - see
-// board_config.h).
+// An order-n fractal board (build_fractal()'s, or a descr's own base shape at n = 1) with every
+// position shifted by the base shape's box scaled to order n - globalScale^(n-1) times leafPos's
+// per-axis range - so it is nonnegative: each sub-copy maps the base shape's convex hull into itself,
+// so every position lies in that box. Positions are clamped into it against rounding past it.
+static BoardConfig fractal_board(int n, const FractalDescr& descr, std::vector<std::vector<double>> pos,
+                                 std::vector<std::vector<int>> adj) {
+    const size_t dim = descr.leaf_pos[0].size();
+    const double scale = std::pow(descr.global_scale, n - 1);
+    std::vector<unsigned> side_lens(dim);
+    std::vector<double> shift(dim);
+    for (size_t k = 0; k < dim; k++) {
+        double lo = descr.leaf_pos[0][k], hi = lo;
+        for (const auto& p : descr.leaf_pos) { lo = std::min(lo, p[k]); hi = std::max(hi, p[k]); }
+        shift[k] = -scale * lo;
+        side_lens[k] = static_cast<unsigned>(std::ceil(scale * (hi - lo) - 1e-9)) + 1;
+    }
+    for (auto& p : pos)
+        for (size_t k = 0; k < dim; k++) {
+            const double v = p[k] + shift[k], top = side_lens[k] - 1.0;
+            always_assert(v > -1e-6 && v < top + 1e-6, "fractal position ", v, " outside its box [0, ", top, "]");
+            p[k] = std::clamp(v, 0.0, top);
+        }
+    return make_bc(std::move(adj), std::move(side_lens), std::move(pos));
+}
+
+// The adjacency matrix of `descr`'s base shape.
+static std::vector<std::vector<int>> leaf_adj(const FractalDescr& descr) {
+    auto adj = zero_adj(static_cast<int>(descr.leaf_pos.size()));
+    for (auto [a, b] : descr.leaf_conn) { adj[a][b] = 1; adj[b][a] = 1; }
+    return adj;
+}
+
+// Mirrors shared/boardConfig.ts's dodecahedronBoard().
 BoardConfig dodecahedron_board() {
     const FractalDescr& descr = dodecahedron_fractal_descr();
-    auto adj = zero_adj(descr.num_leaf);
-    for (auto [a, b] : descr.leaf_conn) { adj[a][b] = 1; adj[b][a] = 1; }
-    std::vector<std::vector<unsigned>> embed(descr.num_leaf); // emb_dim=0
-    return make_bc(std::move(adj), {}, std::move(embed));
+    return fractal_board(1, descr, descr.leaf_pos, leaf_adj(descr));
 }
 
-// Mirrors shared/boardConfig.ts's icosahedronBoard(), adjacency only (emb_dim=0 - see
-// board_config.h).
+// Mirrors shared/boardConfig.ts's icosahedronBoard().
 BoardConfig icosahedron_board() {
     const FractalDescr& descr = icosahedron_fractal_descr();
-    auto adj = zero_adj(descr.num_leaf);
-    for (auto [a, b] : descr.leaf_conn) { adj[a][b] = 1; adj[b][a] = 1; }
-    std::vector<std::vector<unsigned>> embed(descr.num_leaf); // emb_dim=0
-    return make_bc(std::move(adj), {}, std::move(embed));
+    return fractal_board(1, descr, descr.leaf_pos, leaf_adj(descr));
 }
-
-// --- Flake boards: thin build_fractal() wrappers (fractal.h), adjacency only (emb_dim=0 - see
-// board_config.h's doc comment on dodecahedron_flake_board()). ---
 
 // Mirrors shared/boardConfig.ts's dodecahedronFlake().
 BoardConfig dodecahedron_flake_board(double n) {
     always_assert(is_integer(n) && n >= 1, "n must be a positive integer, got ", n);
-    auto adj = build_fractal(static_cast<int>(n), dodecahedron_fractal_descr());
-    std::vector<std::vector<unsigned>> embed(adj.size()); // emb_dim=0
-    return make_bc(std::move(adj), {}, std::move(embed));
+    const FractalDescr& descr = dodecahedron_fractal_descr();
+    auto built = build_fractal(static_cast<int>(n), descr);
+    return fractal_board(static_cast<int>(n), descr, std::move(built.pos), std::move(built.adj));
 }
 
 // Mirrors shared/boardConfig.ts's icosahedronFlake().
 BoardConfig icosahedron_flake_board(double n) {
     always_assert(is_integer(n) && n >= 1, "n must be a positive integer, got ", n);
-    auto adj = build_fractal(static_cast<int>(n), icosahedron_fractal_descr());
-    std::vector<std::vector<unsigned>> embed(adj.size()); // emb_dim=0
-    return make_bc(std::move(adj), {}, std::move(embed));
+    const FractalDescr& descr = icosahedron_fractal_descr();
+    auto built = build_fractal(static_cast<int>(n), descr);
+    return fractal_board(static_cast<int>(n), descr, std::move(built.pos), std::move(built.adj));
 }
 
 // Mirrors shared/boardConfig.ts's octahedronFlake().
 BoardConfig octahedron_flake_board(double n) {
     always_assert(is_integer(n) && n >= 1, "n must be a positive integer, got ", n);
-    auto adj = build_fractal(static_cast<int>(n), octahedron_fractal_descr());
-    std::vector<std::vector<unsigned>> embed(adj.size()); // emb_dim=0
-    return make_bc(std::move(adj), {}, std::move(embed));
+    const FractalDescr& descr = octahedron_fractal_descr();
+    auto built = build_fractal(static_cast<int>(n), descr);
+    return fractal_board(static_cast<int>(n), descr, std::move(built.pos), std::move(built.adj));
 }
 
 // Mirrors shared/boardConfig.ts's regularPolygonFlake().
 BoardConfig regular_polygon_flake_board(double n_sides, double order) {
     always_assert(is_integer(n_sides) && n_sides >= 3, "nSides must be an integer at least 3, got ", n_sides);
     always_assert(is_integer(order) && order >= 1, "order must be a positive integer, got ", order);
-    auto adj = build_fractal(static_cast<int>(order), regular_polygon_fractal_descr(static_cast<int>(n_sides), false));
-    std::vector<std::vector<unsigned>> embed(adj.size()); // emb_dim=0
-    return make_bc(std::move(adj), {}, std::move(embed));
+    const FractalDescr& descr = regular_polygon_fractal_descr(static_cast<int>(n_sides), false);
+    auto built = build_fractal(static_cast<int>(order), descr);
+    return fractal_board(static_cast<int>(order), descr, std::move(built.pos), std::move(built.adj));
 }
 
 // Mirrors shared/boardConfig.ts's centralRegularPolygonFlake().
 BoardConfig central_regular_polygon_flake_board(double n_sides, double order) {
     always_assert(is_integer(n_sides) && n_sides >= 3, "nSides must be an integer at least 3, got ", n_sides);
     always_assert(is_integer(order) && order >= 1, "order must be a positive integer, got ", order);
-    auto adj = build_fractal(static_cast<int>(order), regular_polygon_fractal_descr(static_cast<int>(n_sides), true));
-    std::vector<std::vector<unsigned>> embed(adj.size()); // emb_dim=0
-    return make_bc(std::move(adj), {}, std::move(embed));
+    const FractalDescr& descr = regular_polygon_fractal_descr(static_cast<int>(n_sides), true);
+    auto built = build_fractal(static_cast<int>(order), descr);
+    return fractal_board(static_cast<int>(order), descr, std::move(built.pos), std::move(built.adj));
 }
 
 // Mirrors shared/boardConfig.ts's centralPentagonFlake().
 BoardConfig central_pentagon_flake_board(double order) {
     always_assert(is_integer(order) && order >= 1, "order must be a positive integer, got ", order);
-    auto adj = build_fractal(static_cast<int>(order), central_pentagon_fractal_descr());
-    std::vector<std::vector<unsigned>> embed(adj.size()); // emb_dim=0
-    return make_bc(std::move(adj), {}, std::move(embed));
+    const FractalDescr& descr = central_pentagon_fractal_descr();
+    auto built = build_fractal(static_cast<int>(order), descr);
+    return fractal_board(static_cast<int>(order), descr, std::move(built.pos), std::move(built.adj));
 }
 
 // Mirrors shared/boardConfig.ts's mengerSpongeFlake().
@@ -1432,9 +1495,9 @@ BoardConfig menger_sponge_flake_board(double order, double dim, const std::vecto
     always_assert(is_integer(dim) && dim >= 1, "dim must be a positive integer, got ", dim);
     always_assert(static_cast<double>(indicator.size()) == dim + 1,
                   "indicator must be a length-", dim + 1, " list of 0/1 entries, got [", indicator, "]");
-    auto adj = build_fractal(static_cast<int>(order), menger_fractal_descr(static_cast<int>(dim), indicator));
-    std::vector<std::vector<unsigned>> embed(adj.size()); // emb_dim=0
-    return make_bc(std::move(adj), {}, std::move(embed));
+    const FractalDescr& descr = menger_fractal_descr(static_cast<int>(dim), indicator);
+    auto built = build_fractal(static_cast<int>(order), descr);
+    return fractal_board(static_cast<int>(order), descr, std::move(built.pos), std::move(built.adj));
 }
 
 // Mirrors shared/boardConfig.ts's AXIAL_DIRS.

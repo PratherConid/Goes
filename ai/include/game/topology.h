@@ -11,11 +11,14 @@
 // Mirrors shared/topology.ts's zeroAdj().
 std::vector<std::vector<int>> zero_adj(int N);
 
+// Mirrors shared/topology.ts's unionFindClasses().
+std::vector<int> union_find_classes(int n, const std::vector<std::pair<int,int>>& pairs);
+
 // The per-board element type of shared/topology.ts's mergeBoards() - the intermediate form
 // merge_boards()'s recursive callers (sierpinski_rec(), node_edge_merge_flake_rec()) build on
 // before wrapping the result into a BoardConfig. An empty `labels` stands in for TS's omitted one.
 struct RawBoard {
-    std::vector<std::vector<unsigned>> pos;
+    std::vector<std::vector<double>> pos;
     std::vector<std::vector<int>> adj;
     std::map<std::string, int> labels;
 };

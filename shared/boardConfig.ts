@@ -4,7 +4,7 @@ import type { GameConfig } from './gameConfig.js';
 import type { ClegProgram } from './clegBase.js';
 import { assert, BoardArgType, boardArgNumber, boardArgList, Embedding, simpType } from './types.js';
 import { convexHullEdges } from './geometry.js';
-import { zeroAdj, mergeBoards } from './topology.js';
+import { zeroAdj, mergeBoards, unionFindClasses } from './topology.js';
 import { selectNode, selectEdge, selectTriangle, selectSimp, selectQuad, type ClegRandom } from './selector.js';
 import { rasterizeString, getFont } from './glyphRaster.js';
 // The FractalDescr/nodeEdgeMergeFlakeRec recursive core, and each "flake" shape's own static
@@ -33,21 +33,8 @@ export function quotientBoard(bc: BoardConfig, quot: [number, number][]): BoardC
     const N = bc.N;
     for (const [a, b] of quot)
         assert(a >= 0 && a < N && b >= 0 && b < N, `quot indices [${a}, ${b}] out of bounds for N=${N}`);
-    // Union-Find to compute equivalence classes
-    const parent = Array.from({ length: N }, (_, i) => i);
-    function find(x: number): number {
-        while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; }
-        return x;
-    }
-    for (const [a, b] of quot) {
-        const pa = find(a), pb = find(b);
-        if (pa !== pb) parent[pa] = pb;
-    }
-    const roots = Array.from({ length: N }, (_, i) => find(i));
-    const uniqueRoots = [...new Set(roots)].sort((a, b) => a - b);
-    const rootToNew = new Map(uniqueRoots.map((r, i) => [r, i]));
-    const newN = uniqueRoots.length;
-    const nodeToNew = roots.map(r => rootToNew.get(r)!);
+    const nodeToNew = unionFindClasses(N, quot);
+    const newN = nodeToNew.reduce((m, ni) => Math.max(m, ni + 1), 0);
 
     // New positions: average of class members, in the natural embedding dimension.
     const embDim = bc.emb.embDim;

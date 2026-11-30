@@ -6,8 +6,7 @@
 #include <numeric>
 #include <set>
 
-// Mirrors shared/fractal.ts's computeFlakeGlue(). `verts` are scratch data for this one-time search,
-// never exposed as board positions.
+// Mirrors shared/fractal.ts's computeFlakeGlue().
 static std::vector<std::array<int, 6>> compute_flake_glue(
     const std::vector<std::vector<double>>& verts, const std::vector<std::pair<int, int>>& edges,
     double r, double c) {
@@ -50,7 +49,7 @@ static std::vector<std::array<int, 6>> compute_flake_glue(
     return glue;
 }
 
-// Mirrors shared/fractal.ts's computeNodeGlue(); same scratch-only `verts` as compute_flake_glue().
+// Mirrors shared/fractal.ts's computeNodeGlue().
 static std::vector<std::array<int, 4>> compute_node_glue(
     const std::vector<std::vector<double>>& verts, const std::vector<std::pair<int, int>>& edges,
     double r, double c) {
@@ -80,6 +79,18 @@ static std::vector<std::array<int, 4>> compute_node_glue(
     return glue;
 }
 
+// TS's `leafPos.map(v => ({ scale: r, shift: v.map(x => x * c) }))`, shared by every descr whose
+// sub-copies all use the same r, c.
+static std::vector<SubDescr> uniform_sub_descr(const std::vector<std::vector<double>>& leaf_pos, double r, double c) {
+    std::vector<SubDescr> subs;
+    for (const auto& v : leaf_pos) {
+        SubDescr sd{ r, std::vector<double>(v.size()) };
+        for (size_t k = 0; k < v.size(); k++) sd.shift[k] = v[k] * c;
+        subs.push_back(std::move(sd));
+    }
+    return subs;
+}
+
 // Mirrors shared/fractal.ts's POINT_GLUE_OBJECT/EDGE_GLUE_OBJECT.
 const GlueObjectType POINT_GLUE_OBJECT{ [](const std::vector<int>& tags) -> std::vector<GlueStep> {
     int v = tags[0];
@@ -104,17 +115,28 @@ std::vector<std::string> glue_object_addresses(const GlueObjectType& object, con
     return addrs;
 }
 
-SubFlakeResult node_edge_merge_flake_rec(int n, const FractalDescr& descr) {
+SubFlakeResult node_edge_merge_flake_rec(int n, double scale, const std::vector<double>& offset, const FractalDescr& descr) {
+    const int num_leaf = static_cast<int>(descr.leaf_pos.size());
     if (n == 1) {
-        auto adj = zero_adj(descr.num_leaf);
+        std::vector<std::vector<double>> pos;
+        for (const auto& p : descr.leaf_pos) {
+            std::vector<double> q(p.size());
+            for (size_t d = 0; d < p.size(); d++) q[d] = scale * p[d] + offset[d];
+            pos.push_back(std::move(q));
+        }
+        auto adj = zero_adj(num_leaf);
         for (const auto& e : descr.leaf_conn) { adj[e.first][e.second] = 1; adj[e.second][e.first] = 1; }
         std::map<std::string, int> labels;
-        for (int v = 0; v < descr.num_leaf; v++) labels[std::to_string(v)] = v;
-        return { std::move(adj), std::move(labels) };
+        for (int v = 0; v < num_leaf; v++) labels[std::to_string(v)] = v;
+        return { std::move(pos), std::move(adj), std::move(labels) };
     }
 
     std::vector<SubFlakeResult> subs;
-    for (int s = 0; s < descr.num_subs; s++) { (void)s; subs.push_back(node_edge_merge_flake_rec(n - 1, descr)); }
+    for (const auto& sd : descr.sub_descr) {
+        std::vector<double> child_offset(offset.size());
+        for (size_t d = 0; d < offset.size(); d++) child_offset[d] = offset[d] + scale * sd.shift[d];
+        subs.push_back(node_edge_merge_flake_rec(n - 1, scale * sd.scale, child_offset, descr));
+    }
 
     std::vector<std::pair<std::pair<int, int>, std::pair<int, int>>> merges;
     for (const auto& [key, entry] : descr.glue_map) {
@@ -125,23 +147,22 @@ SubFlakeResult node_edge_merge_flake_rec(int n, const FractalDescr& descr) {
             merges.push_back({ { p, subs[p].labels.at(self_addrs[i]) }, { q, subs[q].labels.at(other_addrs[i]) } });
     }
 
-    // RawBoard carries `pos`: pass empty per-node positions (these boards track none) and ignore the
-    // merged result's.
     std::vector<RawBoard> boards_for_merge;
-    for (int slot = 0; slot < descr.num_subs; slot++) {
+    for (size_t slot = 0; slot < subs.size(); slot++) {
         std::map<std::string, int> relabeled;
         for (const auto& [addr, idx] : subs[slot].labels) relabeled[std::to_string(slot) + "," + addr] = idx;
-        boards_for_merge.push_back(RawBoard{
-            std::vector<std::vector<unsigned>>(subs[slot].adj.size()), subs[slot].adj, std::move(relabeled) });
+        boards_for_merge.push_back(RawBoard{ std::move(subs[slot].pos), std::move(subs[slot].adj), std::move(relabeled) });
     }
     auto [combined, maps] = merge_boards(boards_for_merge, merges);
     (void)maps;
 
-    return { std::move(combined.adj), std::move(combined.labels) };
+    return { std::move(combined.pos), std::move(combined.adj), std::move(combined.labels) };
 }
 
-std::vector<std::vector<int>> build_fractal(int n, const FractalDescr& descr) {
-    return node_edge_merge_flake_rec(n, descr).adj;
+FractalBoard build_fractal(int n, const FractalDescr& descr) {
+    std::vector<double> offset(descr.leaf_pos[0].size(), 0.0);
+    auto built = node_edge_merge_flake_rec(n, std::pow(descr.global_scale, n - 1), offset, descr);
+    return { std::move(built.pos), std::move(built.adj) };
 }
 
 const FractalDescr& dodecahedron_fractal_descr() {
@@ -189,11 +210,12 @@ const FractalDescr& dodecahedron_fractal_descr() {
     const double c = phi * phi * r;
     auto glue = compute_flake_glue(verts, edges, r, c);
 
-    descr.num_leaf = 20;
-    descr.num_subs = 20;
     descr.leaf_conn = std::move(edges);
     for (const auto& g : glue)
         descr.glue_map[{ g[0], g[1] }] = GlueEntry{ EDGE_GLUE_OBJECT, { g[2], g[3] }, { g[4], g[5] } };
+    descr.sub_descr = uniform_sub_descr(verts, r, c);
+    descr.leaf_pos = std::move(verts);
+    descr.global_scale = 1.0 / r;
 
     computed = true;
     return descr;
@@ -242,11 +264,12 @@ const FractalDescr& icosahedron_fractal_descr() {
     const double c_coef = phi * r;
     auto glue = compute_flake_glue(verts, edges, r, c_coef);
 
-    descr.num_leaf = 12;
-    descr.num_subs = 12;
     descr.leaf_conn = std::move(edges);
     for (const auto& g : glue)
         descr.glue_map[{ g[0], g[1] }] = GlueEntry{ EDGE_GLUE_OBJECT, { g[2], g[3] }, { g[4], g[5] } };
+    descr.sub_descr = uniform_sub_descr(verts, r, c_coef);
+    descr.leaf_pos = std::move(verts);
+    descr.global_scale = 1.0 / r;
 
     computed = true;
     return descr;
@@ -257,7 +280,7 @@ const FractalDescr& octahedron_fractal_descr() {
     static bool computed = false;
     if (computed) return descr;
 
-    const double edge_scale = 1.0 / std::sqrt(2.0); // matches shared/boardConfig.ts's orthoplexBoard()
+    const double edge_scale = 1.0; // matches orthoplex_board() (board_config.h), not TS's 1/sqrt(2)
     std::vector<std::vector<double>> verts(6, std::vector<double>(3, 0.0));
     for (int k = 0; k < 3; k++) {
         verts[2 * k][k] = edge_scale;
@@ -272,11 +295,12 @@ const FractalDescr& octahedron_fractal_descr() {
     const double r = 0.5, c = 0.5;
     auto glue = compute_flake_glue(verts, edges, r, c);
 
-    descr.num_leaf = 6;
-    descr.num_subs = 6;
     descr.leaf_conn = std::move(edges);
     for (const auto& g : glue)
         descr.glue_map[{ g[0], g[1] }] = GlueEntry{ EDGE_GLUE_OBJECT, { g[2], g[3] }, { g[4], g[5] } };
+    descr.sub_descr = uniform_sub_descr(verts, r, c);
+    descr.leaf_pos = std::move(verts);
+    descr.global_scale = 1.0 / r;
 
     computed = true;
     return descr;
@@ -295,12 +319,14 @@ static std::pair<double, double> regular_polygon_flake_rc(int n_sides) {
     return { r, c };
 }
 
-// Base edges + glue relations shared by regular_polygon_fractal_descr()/
+// Base vertices/edges, r/c and glue relations shared by regular_polygon_fractal_descr()/
 // central_pentagon_fractal_descr(), cached per `n_sides` - no TS counterpart (the TS functions each
 // recompute their own verts/edges/glue): central_pentagon_fractal_descr() needs the same pentagon
-// edges/node_glue as regular_polygon_fractal_descr(5, ...), so this avoids a second distance search.
+// data as regular_polygon_fractal_descr(5, ...), so this avoids a second distance search.
 struct RegularPolygonRawData {
+    std::vector<std::vector<double>> verts;
     std::vector<std::pair<int, int>> edges;
+    double r, c;
     std::vector<std::array<int, 6>> edge_glue; // populated iff n_sides % 4 == 0
     std::vector<std::array<int, 4>> node_glue; // populated iff n_sides % 4 != 0
 };
@@ -325,8 +351,11 @@ static const RegularPolygonRawData& regular_polygon_raw_data(int n_sides) {
     auto [r, c] = regular_polygon_flake_rc(n_sides);
     RegularPolygonRawData data;
     data.edges = edges;
+    data.r = r;
+    data.c = c;
     if (n_sides % 4 == 0) data.edge_glue = compute_flake_glue(verts, edges, r, c);
     else data.node_glue = compute_node_glue(verts, edges, r, c);
+    data.verts = std::move(verts);
 
     auto result = cache.emplace(n_sides, std::move(data));
     return result.first->second;
@@ -340,9 +369,8 @@ const FractalDescr& regular_polygon_fractal_descr(int n_sides, bool center) {
 
     const auto& raw = regular_polygon_raw_data(n_sides);
     FractalDescr descr;
-    descr.num_leaf = n_sides;
+    descr.leaf_pos = raw.verts;
     descr.leaf_conn = raw.edges;
-    int num_subs = n_sides;
     if (n_sides % 4 == 0) {
         for (const auto& g : raw.edge_glue)
             descr.glue_map[{ g[0], g[1] }] = GlueEntry{ EDGE_GLUE_OBJECT, { g[2], g[3] }, { g[4], g[5] } };
@@ -350,15 +378,16 @@ const FractalDescr& regular_polygon_fractal_descr(int n_sides, bool center) {
         for (const auto& g : raw.node_glue)
             descr.glue_map[{ g[0], g[1] }] = GlueEntry{ POINT_GLUE_OBJECT, { g[2] }, { g[3] } };
     }
+    descr.sub_descr = uniform_sub_descr(raw.verts, raw.r, raw.c);
 
     if (center && n_sides % 2 == 0 && n_sides > 4) {
-        int center_idx = num_subs;
-        num_subs += 1;
+        int center_idx = static_cast<int>(descr.sub_descr.size());
+        descr.sub_descr.push_back(SubDescr{ raw.c - raw.r, std::vector<double>(2, 0.0) });
         for (int i = 0; i < n_sides; i++)
             descr.glue_map[{ i, center_idx }] =
                 GlueEntry{ POINT_GLUE_OBJECT, { (i + n_sides / 2) % n_sides }, { i } };
     }
-    descr.num_subs = num_subs;
+    descr.global_scale = 1.0 / raw.r;
 
     auto result = cache.emplace(key, std::move(descr));
     return result.first->second;
@@ -372,13 +401,15 @@ const FractalDescr& central_pentagon_fractal_descr() {
     const int n_sides = 5;
     const auto& raw = regular_polygon_raw_data(n_sides); // 5 % 4 != 0 - node_glue is the populated one
 
-    descr.num_leaf = n_sides;
+    descr.leaf_pos = raw.verts;
     descr.leaf_conn = raw.edges;
     for (const auto& g : raw.node_glue)
         descr.glue_map[{ g[0], g[1] }] = GlueEntry{ POINT_GLUE_OBJECT, { g[2] }, { g[3] } };
 
-    int center_idx = n_sides;
-    descr.num_subs = n_sides + 1;
+    descr.sub_descr = uniform_sub_descr(raw.verts, raw.r, raw.c);
+    int center_idx = static_cast<int>(descr.sub_descr.size());
+    descr.sub_descr.push_back(SubDescr{ -raw.r, std::vector<double>(2, 0.0) });
+    descr.global_scale = 1.0 / raw.r;
     for (int i = 0; i < n_sides; i++) {
         int a = i, b = (i + 1) % n_sides;
         int j = (i + 3) % n_sides;
@@ -500,6 +531,9 @@ const FractalDescr& menger_fractal_descr(int dim, const std::vector<int>& indica
     if (found != by_indicator.end()) return found->second;
 
     int num_corners = 1 << dim;
+    std::vector<std::vector<double>> leaf_pos(num_corners);
+    for (int v = 0; v < num_corners; v++)
+        for (int x : decode_menger_vertex(dim, v)) leaf_pos[v].push_back(x - 0.5);
     std::vector<std::pair<int, int>> leaf_conn;
     for (int v1 = 0; v1 < num_corners; v1++)
         for (int v2 = v1 + 1; v2 < num_corners; v2++) {
@@ -514,11 +548,19 @@ const FractalDescr& menger_fractal_descr(int dim, const std::vector<int>& indica
     std::map<std::string, int> slot_of;
     for (size_t i = 0; i < positions.size(); i++) slot_of[join_grid(positions[i])] = static_cast<int>(i);
 
+    std::vector<SubDescr> sub_descr;
+    for (const auto& grid : positions) {
+        SubDescr sd{ 1.0 / 3, {} };
+        for (int k : grid) sd.shift.push_back((k - 1) / 3.0);
+        sub_descr.push_back(std::move(sd));
+    }
+
     GlueObjectType object = menger_hyperface_glue_object(dim, indicator, slot_of);
     FractalDescr descr;
-    descr.num_leaf = num_corners;
-    descr.num_subs = static_cast<int>(positions.size());
+    descr.leaf_pos = std::move(leaf_pos);
     descr.leaf_conn = std::move(leaf_conn);
+    descr.sub_descr = std::move(sub_descr);
+    descr.global_scale = 3;
 
     for (size_t i = 0; i < positions.size(); i++)
         for (size_t j = i + 1; j < positions.size(); j++) {

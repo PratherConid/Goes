@@ -96,11 +96,13 @@ export function findQuads(adj: number[][]): BoardQuad[] {
 /**
  * Union-Find: given `N` nodes and a list of pairs to merge, returns each node's equivalence-class
  * index, compressed to a dense `0..M-1` range (`M` = number of distinct classes) in ascending order
- * of each class's lowest original member. Internal to mergeBoards() (below) - resolves every merge
- * instruction at once, so a chain like `(0,3)~(1,5)` and `(1,5)~(2,7)` correctly collapses `(0,3)`
- * and `(2,7)` into the same node too, even though no single instruction names both directly.
+ * of each class's lowest original member - so the numbering depends only on which nodes end up
+ * merged, never on the order `pairs` lists them in. Shared by mergeBoards() (below) and
+ * boardConfig.ts's quotientBoard() - resolves every merge instruction at once, so a chain like
+ * `(0,3)~(1,5)` and `(1,5)~(2,7)` correctly collapses `(0,3)` and `(2,7)` into the same node too,
+ * even though no single instruction names both directly.
  */
-function unionFindClasses(N: number, pairs: [number, number][]): number[] {
+export function unionFindClasses(N: number, pairs: [number, number][]): number[] {
     const parent = Array.from({ length: N }, (_, i) => i);
     function find(x: number): number {
         while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; }
@@ -110,10 +112,13 @@ function unionFindClasses(N: number, pairs: [number, number][]): number[] {
         const pa = find(a), pb = find(b);
         if (pa !== pb) parent[pa] = pb;
     }
-    const roots = Array.from({ length: N }, (_, i) => find(i));
-    const uniqueRoots = [...new Set(roots)].sort((a, b) => a - b);
-    const rootToNew = new Map(uniqueRoots.map((r, i) => [r, i]));
-    return roots.map(r => rootToNew.get(r)!);
+    // Visiting nodes in index order meets each class first at its lowest member.
+    const rootToNew = new Map<number, number>();
+    return Array.from({ length: N }, (_, i) => {
+        const r = find(i);
+        if (!rootToNew.has(r)) rootToNew.set(r, rootToNew.size);
+        return rootToNew.get(r)!;
+    });
 }
 
 /**

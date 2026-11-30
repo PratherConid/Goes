@@ -8,8 +8,7 @@ std::vector<std::vector<int>> zero_adj(int N) {
     return std::vector<std::vector<int>>(N, std::vector<int>(N, 0));
 }
 
-// Mirrors shared/topology.ts's unionFindClasses().
-static std::vector<int> union_find_classes(int n, const std::vector<std::pair<int,int>>& pairs) {
+std::vector<int> union_find_classes(int n, const std::vector<std::pair<int,int>>& pairs) {
     std::vector<int> parent(n);
     std::iota(parent.begin(), parent.end(), 0);
     std::function<int(int)> find = [&](int x) -> int {
@@ -20,15 +19,14 @@ static std::vector<int> union_find_classes(int n, const std::vector<std::pair<in
         int pa = find(a), pb = find(b);
         if (pa != pb) parent[pa] = pb;
     }
-    std::vector<int> roots(n);
-    for (int i = 0; i < n; i++) roots[i] = find(i);
-    std::vector<int> unique_roots = roots;
-    std::sort(unique_roots.begin(), unique_roots.end());
-    unique_roots.erase(std::unique(unique_roots.begin(), unique_roots.end()), unique_roots.end());
-    std::vector<int> root_to_new(n, -1);
-    for (size_t i = 0; i < unique_roots.size(); i++) root_to_new[unique_roots[i]] = static_cast<int>(i);
-    std::vector<int> node_to_new(n);
-    for (int i = 0; i < n; i++) node_to_new[i] = root_to_new[roots[i]];
+    // Visiting nodes in index order meets each class first at its lowest member.
+    std::vector<int> root_to_new(n, -1), node_to_new(n);
+    int next = 0;
+    for (int i = 0; i < n; i++) {
+        int r = find(i);
+        if (root_to_new[r] < 0) root_to_new[r] = next++;
+        node_to_new[i] = root_to_new[r];
+    }
     return node_to_new;
 }
 
@@ -48,7 +46,7 @@ std::pair<RawBoard, std::vector<std::vector<int>>> merge_boards(
     std::vector<int> node_to_new = union_find_classes(total, pairs);
     int new_n = total == 0 ? 0 : *std::max_element(node_to_new.begin(), node_to_new.end()) + 1;
 
-    std::vector<std::vector<unsigned>> pos(new_n);
+    std::vector<std::vector<double>> pos(new_n);
     for (size_t b = 0; b < boards.size(); b++)
         for (size_t local = 0; local < boards[b].pos.size(); local++)
             pos[node_to_new[g(static_cast<int>(b), static_cast<int>(local))]] = boards[b].pos[local];

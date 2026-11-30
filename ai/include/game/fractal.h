@@ -6,10 +6,8 @@
 #include <utility>
 #include <functional>
 
-// Mirrors shared/fractal.ts, minus node positions: these boards never compute or store real
-// positions (see board_config.h's dodecahedron_flake_board()), so every TS `pos` output and every
-// position-only input (`leafPos`, `SubDescr`'s `scale`/`shift`, `globalScale`) is dropped.
-// Leaf-space positions survive only as scratch data for fractal.cpp's one-time glue search.
+// Mirrors shared/fractal.ts. Positions are TS's centered ones; the boards built from them
+// (board_config.cpp's fractal_board()) shift them to be nonnegative.
 
 // Mirrors one element of shared/fractal.ts's GlueObjectType `step()` return value.
 struct GlueStep {
@@ -37,38 +35,51 @@ struct GlueEntry {
     std::vector<int> other_vertices;
 };
 
-// Mirrors shared/fractal.ts's FractalDescr, minus its position-only fields (see top comment);
-// `num_leaf`/`num_subs` stand in for `leafPos.length`/`subDescr.length`. `glue_map` is keyed by
-// `std::pair<int,int>` rather than a `"P,Q"` string (TS stringifies only because a JS `Map` has no
-// compound keys).
-struct FractalDescr {
-    int num_leaf;
-    int num_subs;
-    std::vector<std::pair<int, int>> leaf_conn;
-    std::map<std::pair<int, int>, GlueEntry> glue_map;
+// Mirrors shared/fractal.ts's SubDescr.
+struct SubDescr {
+    double scale;
+    std::vector<double> shift;
 };
 
-// Mirrors shared/fractal.ts's SubFlakeResult, minus `pos`.
+// Mirrors shared/fractal.ts's FractalDescr. `glue_map` is keyed by `std::pair<int,int>` rather than a
+// `"P,Q"` string (TS stringifies only because a JS `Map` has no compound keys).
+struct FractalDescr {
+    std::vector<std::vector<double>> leaf_pos;
+    std::vector<std::pair<int, int>> leaf_conn;
+    std::vector<SubDescr> sub_descr;
+    std::map<std::pair<int, int>, GlueEntry> glue_map;
+    double global_scale;
+};
+
+// Mirrors shared/fractal.ts's SubFlakeResult.
 struct SubFlakeResult {
+    std::vector<std::vector<double>> pos;
     std::vector<std::vector<int>> adj;
     std::map<std::string, int> labels;
 };
 
-// Mirrors shared/fractal.ts's nodeEdgeMergeFlakeRec(), minus the position-only `scale`/`offset`;
-// recurses `descr.num_subs` times in place of iterating `descr.subDescr`.
-SubFlakeResult node_edge_merge_flake_rec(int n, const FractalDescr& descr);
+// Mirrors shared/fractal.ts's nodeEdgeMergeFlakeRec().
+SubFlakeResult node_edge_merge_flake_rec(int n, double scale, const std::vector<double>& offset, const FractalDescr& descr);
 
-// Mirrors shared/fractal.ts's buildFractal(), minus `pos` (and so the `offset`/`globalScale` setup).
-std::vector<std::vector<int>> build_fractal(int n, const FractalDescr& descr);
+// Mirrors shared/fractal.ts's buildFractal()'s `{ pos, adj }` result.
+struct FractalBoard {
+    std::vector<std::vector<double>> pos;
+    std::vector<std::vector<int>> adj;
+};
+
+// Mirrors shared/fractal.ts's buildFractal().
+FractalBoard build_fractal(int n, const FractalDescr& descr);
 
 // Mirror shared/fractal.ts's dodecahedronFractalDescr()/icosahedronFractalDescr()/
-// octahedronFractalDescr()/regularPolygonFractalDescr()/centralPentagonFractalDescr(), minus
-// positions.
+// regularPolygonFractalDescr()/centralPentagonFractalDescr().
 const FractalDescr& dodecahedron_fractal_descr();
 const FractalDescr& icosahedron_fractal_descr();
-const FractalDescr& octahedron_fractal_descr();
 const FractalDescr& regular_polygon_fractal_descr(int n_sides, bool center);
 const FractalDescr& central_pentagon_fractal_descr();
 
-// Mirrors shared/fractal.ts's mengerFractalDescr(), minus positions.
+// Mirrors shared/fractal.ts's octahedronFractalDescr(), but with the leaf vertices at distance 1 from
+// the center (as orthoplex_board(), board_config.h) instead of 1/sqrt(2).
+const FractalDescr& octahedron_fractal_descr();
+
+// Mirrors shared/fractal.ts's mengerFractalDescr().
 const FractalDescr& menger_fractal_descr(int dim, const std::vector<int>& indicator);

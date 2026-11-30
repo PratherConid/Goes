@@ -272,8 +272,8 @@ BoardConfig star_board(int n);
 // exact-integer embedding.
 BoardConfig tetrahedron_board();
 
-// Mirrors shared/boardConfig.ts's diamondCubicBoard(), but always produces an emb_dim = 0 board: a
-// hub's position would need real-number barycenter averaging.
+// Mirrors shared/boardConfig.ts's diamondCubicBoard(), with every axis shifted by its own minimum so
+// positions are nonnegative (see the .cpp file's shifted_board()).
 BoardConfig diamond_cubic_board(double w);
 
 // Mirrors shared/boardConfig.ts's octahedronBoard().
@@ -288,56 +288,44 @@ BoardConfig orthoplex_board(int n);
 // the +1 shift its stored pos[] coordinates need (Embedding::pos is non-negative).
 BoardConfig reg_24_cell_board();
 
-// Mirrors shared/boardConfig.ts's reg120CellBoard(), but always produces an emb_dim = 0 board -
-// golden-ratio coordinates have no exact-integer analog. See the .cpp file's comment.
+// Mirrors shared/boardConfig.ts's reg120CellBoard(), shifted as diamond_cubic_board().
 BoardConfig reg_120_cell_board();
 
-// Mirrors shared/boardConfig.ts's reg600CellBoard() - same emb_dim = 0 approach as
-// reg_120_cell_board().
+// Mirrors shared/boardConfig.ts's reg600CellBoard(), shifted as diamond_cubic_board().
 BoardConfig reg_600_cell_board();
 
-// Mirrors shared/boardConfig.ts's antiprismBoard() connectivity only: emb_dim = 0 and an empty pos[]
-// per node (the circumradius/height are irrational for essentially every n).
+// Mirrors shared/boardConfig.ts's antiprismBoard(), shifted as diamond_cubic_board().
 BoardConfig antiprism_board(int n);
 
-// Mirrors shared/boardConfig.ts's dodecahedronBoard() connectivity only - same emb_dim = 0 approach
-// as antiprism_board (dodecahedron vertices are inherently irrational).
+// Mirrors shared/boardConfig.ts's dodecahedronBoard(), shifted to nonnegative positions as
+// dodecahedron_flake_board()'s order 1.
 BoardConfig dodecahedron_board();
 
-// Mirrors shared/boardConfig.ts's icosahedronBoard() connectivity only - same emb_dim = 0 approach,
-// for the same reason.
+// Mirrors shared/boardConfig.ts's icosahedronBoard(), shifted as icosahedron_flake_board()'s order 1.
 BoardConfig icosahedron_board();
 
-// Mirrors shared/boardConfig.ts's dodecahedronFlake(), with the same emb_dim = 0 approach as
-// dodecahedron_board() - but this never computes or stores node positions at all beyond
-// fractal.cpp's one-time glue-table search: the TS construction is built around a real-valued
-// position transform (S_i(x) = r*x + c*verts[i]), which this drops once the glue table is known,
-// since the recursive merge only needs *which* nodes coincide, never *where* they are.
+// Mirrors shared/boardConfig.ts's dodecahedronFlake(), with every position shifted by the base
+// dodecahedron's box scaled to order n (see board_config.cpp's fractal_board()), so it is
+// nonnegative. The other flakes below shift the same way.
 BoardConfig dodecahedron_flake_board(double n);
 
-// Mirrors shared/boardConfig.ts's icosahedronFlake() - same no-position approach as
-// dodecahedron_flake_board().
+// Mirrors shared/boardConfig.ts's icosahedronFlake().
 BoardConfig icosahedron_flake_board(double n);
 
-// Mirrors shared/boardConfig.ts's octahedronFlake() - same no-position approach as
-// dodecahedron_flake_board(), unlike octahedron_board() itself (which has an integer embedding via
-// orthoplex_board()).
+// Mirrors shared/boardConfig.ts's octahedronFlake(), with octahedron_board()'s vertex-center
+// distance 1 (see fractal.h's octahedron_fractal_descr()), so its positions are integers.
 BoardConfig octahedron_flake_board(double n);
 
-// Mirrors shared/boardConfig.ts's regularPolygonFlake() - same no-position approach as
-// dodecahedron_flake_board().
+// Mirrors shared/boardConfig.ts's regularPolygonFlake().
 BoardConfig regular_polygon_flake_board(double n_sides, double order);
 
-// Mirrors shared/boardConfig.ts's centralRegularPolygonFlake() - same no-position approach as
-// dodecahedron_flake_board().
+// Mirrors shared/boardConfig.ts's centralRegularPolygonFlake().
 BoardConfig central_regular_polygon_flake_board(double n_sides, double order);
 
-// Mirrors shared/boardConfig.ts's centralPentagonFlake() - same no-position approach as
-// dodecahedron_flake_board().
+// Mirrors shared/boardConfig.ts's centralPentagonFlake().
 BoardConfig central_pentagon_flake_board(double order);
 
-// Mirrors shared/boardConfig.ts's mengerSpongeFlake() - same no-position approach as
-// dodecahedron_flake_board().
+// Mirrors shared/boardConfig.ts's mengerSpongeFlake().
 BoardConfig menger_sponge_flake_board(double order, double dim, const std::vector<int>& indicator);
 
 // Mirrors shared/boardConfig.ts's triangularHexBoard(), but embedded as axial (q+d, r+d) (shifted to
