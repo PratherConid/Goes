@@ -158,9 +158,9 @@ BoardConfig edge_split(const BoardConfig& bc, int split_n) {
 }
 
 BoardConfig rectify(const BoardConfig& bc) {
-    // A real (always-active) check, not assert(): an emb_dim=0 board (e.g. dodeca/icosa/ap, or
-    // localReplace/globalCentralize output - see board_config.h) has no edge directions, and the
-    // convex-hull LP would silently return no edges on 0-dimensional points rather than failing loudly.
+    // A real (always-active) check, not assert(): an emb_dim=0 board (e.g. dodeca/icosa/ap or a
+    // flake - see board_config.h) has no edge directions, and the convex-hull LP would silently
+    // return no edges on 0-dimensional points rather than failing loudly.
     if (bc.emb.emb_dim() == 0)
         throw std::runtime_error(
             "rectify: requires a real (non-zero) embedding, got emb_dim=0 - this board has no "
@@ -296,10 +296,9 @@ BoardConfig truncate(const BoardConfig& bc) {
 BoardConfig merge_close(const BoardConfig& bc, double dist) {
     always_assert(dist > 0, "dist must be positive, got ", dist);
     // A real (always-active) check, not assert() - merge_close needs real coordinates to compute a
-    // meaningful distance. Left unchecked, an emb_dim=0 board (e.g. dodeca/icosa/ap, or
-    // localReplace/globalCentralize output - see board_config.h) makes every pairwise distance
-    // compute to 0 (the loop over emb_dim coordinates never runs), silently collapsing the entire
-    // board into one node.
+    // meaningful distance. Left unchecked, an emb_dim=0 board (e.g. dodeca/icosa/ap or a flake -
+    // see board_config.h) makes every pairwise distance compute to 0 (the loop over emb_dim
+    // coordinates never runs), silently collapsing the entire board into one node.
     if (bc.emb.emb_dim() == 0)
         throw std::runtime_error(
             "merge_close: requires a real (non-zero) embedding, got emb_dim=0 - this board has no "
@@ -530,15 +529,26 @@ BoardConfig quad_bishop_form(const BoardConfig& bc, int w, ClegRandom& random, s
     return generic_form(bc, w, { FormSelector{FormSelKind::QuadBishopForm, sel} }, random);
 }
 
-// Mirrors shared/boardConfig.ts's genericLocalReplace(), minus its position logic (barycenters,
-// apexes, QuadOctarize's extra-dimension padding): the result is always emb_dim=0 (see
-// board_config.h).
+// Mirrors shared/boardConfig.ts's genericLocalReplace(), except that QuadOctarize's extra coordinate
+// is shifted by h, the largest apex offset dist among the octarized quads, so it is nonnegative:
+// original nodes and hubs sit at h, apexes at h +- dist, and the extra side length is
+// ceil(2h) + 1. A bc without an embedding gives a result without one.
 BoardConfig generic_local_replace(const BoardConfig& bc, const std::vector<LocalReplaceSelector>& selectors, ClegRandom& random) {
     int N = bc.N;
+    const unsigned emb_dim = bc.emb.emb_dim();
+    const bool needs_extra_dim = emb_dim != 0 && std::any_of(selectors.begin(), selectors.end(),
+        [](const LocalReplaceSelector& s) { return s.kind == LocalReplaceKind::QuadOctarize; });
+    double h = 0; // TS's extra coordinates are built first, then shifted by h at the end
+    auto with_extra = [&](std::vector<double> p, double extra) {
+        if (needs_extra_dim) p.push_back(extra);
+        return p;
+    };
+
     int next_idx = N;
     // (i,j) i<j - a selected face's own original edge, excluded from bc.adj's straight copy below.
     std::set<std::pair<int,int>> consumed;
     auto mark_consumed = [&](int a, int b) { consumed.insert({std::min(a, b), std::max(a, b)}); };
+    std::vector<std::vector<double>> extra_pos; // indexed by global index - N
     std::vector<std::pair<int,int>> extra_edges;
 
     for (auto& s : selectors) {
@@ -554,8 +564,23 @@ BoardConfig generic_local_replace(const BoardConfig& bc, const std::vector<Local
                     extra_edges.push_back({C, D});
                     extra_edges.push_back({D, A});
                 }
+                std::vector<double> barycenter(emb_dim);
+                for (unsigned k = 0; k < emb_dim; k++)
+                    barycenter[k] = (bc.emb.pos[A][k] + bc.emb.pos[B][k] + bc.emb.pos[C][k] + bc.emb.pos[D][k]) / 4;
                 if (s.kind == LocalReplaceKind::QuadOctarize) {
+                    double dist = 0;
+                    for (int idx : {A, B, C, D}) {
+                        double sq = 0;
+                        for (unsigned k = 0; k < emb_dim; k++) {
+                            const double diff = bc.emb.pos[idx][k] - barycenter[k];
+                            sq += diff * diff;
+                        }
+                        dist += std::sqrt(sq) / 4;
+                    }
+                    h = std::max(h, dist);
                     int top = next_idx++, bottom = next_idx++;
+                    extra_pos.push_back(with_extra(barycenter, dist));
+                    extra_pos.push_back(with_extra(barycenter, -dist));
                     for (int c : {A, B, C, D}) {
                         extra_edges.push_back({top, c});
                         extra_edges.push_back({bottom, c});
@@ -564,6 +589,7 @@ BoardConfig generic_local_replace(const BoardConfig& bc, const std::vector<Local
                     // QuadCentralize or QuadCentering - a single hub either way, differing only in
                     // whether the quad's own 4-cycle edges survive (see above).
                     int hub = next_idx++;
+                    extra_pos.push_back(with_extra(barycenter, 0));
                     extra_edges.push_back({hub, A});
                     extra_edges.push_back({hub, B});
                     extra_edges.push_back({hub, C});
@@ -585,12 +611,26 @@ BoardConfig generic_local_replace(const BoardConfig& bc, const std::vector<Local
                         if (s.kind != LocalReplaceKind::SimpCentering) extra_edges.push_back({nodes[i], nodes[j]});
                     }
                 int hub = next_idx++;
+                std::vector<double> barycenter(emb_dim);
+                for (unsigned k = 0; k < emb_dim; k++) {
+                    double sum = 0;
+                    for (int v : nodes) sum += bc.emb.pos[v][k];
+                    barycenter[k] = sum / nodes.size();
+                }
+                extra_pos.push_back(with_extra(barycenter, 0));
                 for (int v : nodes) extra_edges.push_back({hub, v});
             }
         }
     }
 
     int total_n = next_idx;
+    std::vector<std::vector<double>> pos;
+    pos.reserve(total_n);
+    for (int i = 0; i < N; i++) pos.push_back(with_extra(bc.emb.pos[i], 0));
+    pos.insert(pos.end(), std::make_move_iterator(extra_pos.begin()), std::make_move_iterator(extra_pos.end()));
+    if (needs_extra_dim)
+        for (auto& p : pos) p.back() += h;
+
     auto adj = zero_adj(total_n);
     for (int i = 0; i < N; i++)
         for (int j = i + 1; j < N; j++) {
@@ -603,8 +643,9 @@ BoardConfig generic_local_replace(const BoardConfig& bc, const std::vector<Local
         adj[b][a] = 1;
     }
 
-    std::vector<std::vector<unsigned>> embed(total_n); // emb_dim=0 - see board_config.h's doc comment
-    return make_bc(std::move(adj), {}, std::move(embed));
+    std::vector<unsigned> side_lens = bc.emb.side_lens;
+    if (needs_extra_dim) side_lens.push_back(static_cast<unsigned>(std::ceil(2 * h)) + 1);
+    return make_bc(std::move(adj), std::move(side_lens), std::move(pos));
 }
 
 BoardConfig simp_centralize(const BoardConfig& bc, double n, ClegRandom& random, std::optional<Selector> sel) {
@@ -633,9 +674,20 @@ BoardConfig quad_centering(const BoardConfig& bc, ClegRandom& random, std::optio
     return generic_local_replace(bc, { LocalReplaceSelector{LocalReplaceKind::QuadCentering, 0, sel} }, random);
 }
 
+// Mirrors shared/boardConfig.ts's globalCentralize(), with the barycenter clamped into bc's box
+// against rounding past it.
 BoardConfig global_centralize(const BoardConfig& bc) {
     int N = bc.N;
     int hub = N;
+    const unsigned emb_dim = bc.emb.emb_dim();
+    std::vector<double> barycenter(emb_dim, 0.0);
+    for (const auto& p : bc.emb.pos)
+        for (unsigned k = 0; k < emb_dim; k++) barycenter[k] += p[k] / N;
+    for (unsigned k = 0; k < emb_dim; k++)
+        barycenter[k] = std::clamp(barycenter[k], 0.0, bc.emb.side_lens[k] - 1.0);
+    std::vector<std::vector<double>> pos = bc.emb.pos;
+    pos.push_back(std::move(barycenter));
+
     auto adj = zero_adj(N + 1);
     for (int i = 0; i < N; i++)
         for (int j = i + 1; j < N; j++) {
@@ -648,8 +700,7 @@ BoardConfig global_centralize(const BoardConfig& bc) {
         adj[hub][i] = 1;
     }
 
-    std::vector<std::vector<unsigned>> embed(N + 1); // emb_dim=0 - see board_config.h's doc comment
-    return make_bc(std::move(adj), {}, std::move(embed));
+    return make_bc(std::move(adj), bc.emb.side_lens, std::move(pos));
 }
 
 BoardConfig quad_octarize(const BoardConfig& bc, ClegRandom& random, std::optional<Selector> sel) {

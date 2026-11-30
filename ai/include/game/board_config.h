@@ -115,9 +115,8 @@ struct LocalReplaceSelector {
     }
 };
 
-// Mirrors shared/boardConfig.ts's genericLocalReplace(), but always produces an emb_dim = 0 board
-// (adjacency only, regardless of bc's own embedding): the TS side's barycenter/apex positions are
-// generally non-integer.
+// Mirrors shared/boardConfig.ts's genericLocalReplace(), with QuadOctarize's extra coordinate
+// shifted to be nonnegative (see the .cpp file's comment).
 BoardConfig generic_local_replace(const BoardConfig& bc, const std::vector<LocalReplaceSelector>& selectors, ClegRandom& random);
 
 // Mirrors shared/boardConfig.ts's simpCentralize().
@@ -138,15 +137,11 @@ BoardConfig quad_centralize(const BoardConfig& bc, ClegRandom& random, std::opti
 // Mirrors shared/boardConfig.ts's quadCentering().
 BoardConfig quad_centering(const BoardConfig& bc, ClegRandom& random, std::optional<Selector> sel = std::nullopt);
 
-// Mirrors shared/boardConfig.ts's globalCentralize() connectivity, but always produces an
-// emb_dim = 0 board: the barycenter is generally not an exact integer (it divides by N), and a hub
-// adjacent to the entire board doesn't fit the local-grid shape CNN/UNet expect anyway (see
-// cnn.cpp/unet.cpp).
+// Mirrors shared/boardConfig.ts's globalCentralize().
 BoardConfig global_centralize(const BoardConfig& bc);
 
-// Mirrors shared/boardConfig.ts's quadOctarize() connectivity, but always produces an emb_dim = 0
-// board: the TS apex offset along the new dimension is a (generally irrational) Euclidean distance,
-// with no exact-integer equivalent.
+// Mirrors shared/boardConfig.ts's quadOctarize(), with generic_local_replace()'s shifted extra
+// coordinate.
 BoardConfig quad_octarize(const BoardConfig& bc, ClegRandom& random, std::optional<Selector> sel = std::nullopt);
 
 // A no-op: mirrors shared/boardConfig.ts's scaleBoard() in name only. pos[] coordinates are
@@ -278,8 +273,7 @@ BoardConfig star_board(int n);
 BoardConfig tetrahedron_board();
 
 // Mirrors shared/boardConfig.ts's diamondCubicBoard(), but always produces an emb_dim = 0 board: a
-// hub's position would need real-number barycenter averaging (same reasoning as
-// generic_local_replace()).
+// hub's position would need real-number barycenter averaging.
 BoardConfig diamond_cubic_board(double w);
 
 // Mirrors shared/boardConfig.ts's octahedronBoard().
