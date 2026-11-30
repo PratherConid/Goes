@@ -87,7 +87,8 @@ struct Args {
     std::optional<double> embed_scale;               // grid points per embedding unit; default 1
     std::optional<std::vector<unsigned>> side_lens;  // default: grid_side_lens(bc.emb, embed_scale)
     std::optional<int> n_bound;                      // overrides num_cells(side_lens)
-    std::optional<int> conn_px;                      // the connImg block's cube side; CNNs/UNet2D only
+    std::optional<int> past_occu;                    // the pastOccupancy block's ply count; not the Transformer
+    std::optional<int> conn_px;                     // the connImg block's cube side; CNNs/UNet2D only
     bool cpu = false;
     int verbosity = 1;
     std::optional<std::pair<float, float>> linear_move_bound;
@@ -123,7 +124,10 @@ static void print_usage(const char* prog) {
               << "  --n-bound N               The node bound sizing the liberty/groupSize features, >= the\n"
               << "                            board's node count (default: the product of the side lengths;\n"
               << "                            this or --side-lens is required for a board without an embedding)\n"
-              << "  --conn-px N               CNN2D/CNN3D/UNet2D only: add the connImg features - each grid\n"
+              << "  --past-occu N             Not for the Transformer: add the pastOccupancy features - the\n"
+              << "                            stone occupancy of each of the N previous plies, ply 0's standing\n"
+              << "                            in for any before the game start (default: none)\n"
+              << "  --conn-px N              CNN2D/CNN3D/UNet2D only: add the connImg features - each grid\n"
               << "                            point's cube of N pixels per side of the board's edges, drawn\n"
               << "                            anti-aliased on the N-times-finer grid (default: 0, none)\n"
               << "  --iterations N            Self-play/train/export cycles (default: 200)\n"
@@ -157,7 +161,7 @@ static void print_usage(const char* prog) {
               << "  --resume TAG              Continue the run in <checkpoint-dir>/TAG - errors if its saved\n"
               << "                            config doesn't exactly match --game-config/--board-config/\n"
               << "                            architecture flags\n"
-              << "                            (including --embed-scale/--side-lens/--n-bound/--conn-px)\n"
+              << "                            (including --embed-scale/--side-lens/--n-bound/--past-occu/--conn-px)\n"
               << "  --retrain TAG             Train a fresh model on <checkpoint-dir>/TAG's recorded games,\n"
               << "                            in order, into a new directory, then continue with self-play\n"
               << "                            for any remaining --iterations (exclusive with --resume)\n"
@@ -200,6 +204,7 @@ static Args parse_args(int argc, char* argv[]) {
             args.side_lens.emplace(lens.begin(), lens.end());
         }
         else if (a == "--n-bound") { args.n_bound = std::stoi(need(i)); positive(a, *args.n_bound); }
+        else if (a == "--past-occu") { args.past_occu = std::stoi(need(i)); positive(a, *args.past_occu); }
         else if (a == "--conn-px") {
             args.conn_px = std::stoi(need(i));
             if (*args.conn_px < 0) { std::cerr << "--conn-px must be >= 0 (got " << *args.conn_px << ")\n"; std::exit(1); }
@@ -266,7 +271,7 @@ template <class... Parts>
 
 // The architecture actually used: CNN2D/UNet2D need a 2D embedding (emb_dim == 2) and CNN3D a 3D
 // one, which "auto" prefers; otherwise the GNN. The Transformer needs an embedding (emb_dim > 0).
-// Throws if the board, the game config or --conn-px doesn't fit it.
+// Throws if the board, the game config, --past-occu or --conn-px doesn't fit it.
 static std::string effective_arch(const Args& args, const GameConfig& game_cfg, unsigned emb_dim) {
     bool grid2d = emb_dim == 2, grid3d = emb_dim == 3;
     std::string arch;
@@ -298,6 +303,8 @@ static std::string effective_arch(const Args& args, const GameConfig& game_cfg, 
         fail("forced_pass_only=true requires --net-arch transformer (got '", arch, "').");
     if (args.conn_px && (arch == "gnn" || arch == "transformer"))
         fail("--conn-px only applies to the CNN2D/CNN3D/UNet2D (got '", arch, "')");
+    if (args.past_occu && arch == "transformer")
+        fail("--past-occu doesn't apply to the Transformer, which already reads every past ply");
     return arch;
 }
 
@@ -358,7 +365,7 @@ static std::unique_ptr<ModelConfig> make_model_config(const Args& args, const st
                                                       const GameConfig& game_cfg, unsigned emb_dim,
                                                       const InputBounds& bounds) {
     json input_descr = compute_input_descr(game_cfg, emb_dim, bounds.embed_scale, bounds.side_lens, bounds.n_bound,
-                                           args.conn_px.value_or(0));
+                                           args.past_occu.value_or(0), args.conn_px.value_or(0));
     int in_dim = input_descr.at("totalDims").get<int>();
     if (arch == "cnn2d") return std::make_unique<CNN2DConfig>(in_dim, args.cnn2d_hidden_dim, input_descr, args.cnn2d_conv_size);
     if (arch == "cnn3d") return std::make_unique<CNN3DConfig>(in_dim, args.cnn3d_hidden_dim, input_descr, args.cnn3d_conv_size);

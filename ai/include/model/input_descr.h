@@ -11,7 +11,9 @@
 // box of the slot space every network's input and output live in (NodeSlots, model/features.h), and
 // `n_bound`, an upper bound on the board's node count (goes_train's --n-bound, else
 // num_cells(side_lens)), as "nBound", which sizes the liberty and groupSize blocks. A positive
-// `conn_px` (goes_train's --conn-px) appends the connImg block, always last (see board_to_features()).
+// `past_occu` (goes_train's --past-occu) appends the pastOccupancy block, the stoneOccupancy of
+// that many previous plies, and a positive `conn_px` (goes_train's --conn-px) the connImg block,
+// always last (see board_to_features()).
 // Only train.cpp calls this (on --resume, the
 // result must match the checkpoint's stored model config); server.cpp's load_model() reads the descriptor stored in a
 // checkpoint's _config.json, so a checkpoint stays self-describing even if this function's own
@@ -29,10 +31,12 @@
 // "embedScale", is the grid points per embedding unit that node positions round to (NodeSlots,
 // model/features.h); `side_lens` counts grid points.
 //
-// Used identically by all four architectures for their CURRENT-ply-only input - including the
-// Transformer, whose separate, much smaller per-ply HISTORY descriptor is compute_history_descr()'s.
+// Used identically by every architecture for its CURRENT-ply input - including the Transformer,
+// whose separate, much smaller per-ply HISTORY descriptor is compute_history_descr()'s (so
+// train.cpp never gives it a pastOccupancy block).
 nlohmann::json compute_input_descr(const GameConfig& cfg, unsigned emb_dim, double embed_scale,
-                                   const std::vector<unsigned>& side_lens, int n_bound, int conn_px);
+                                   const std::vector<unsigned>& side_lens, int n_bound, int past_occu,
+                                   int conn_px);
 
 // The Transformer's per-PAST-ply descriptor, stored as TransformerConfig::history_descr
 // (model/model_config.h): just the turn position and stones, {"blocks": [["plyMod",

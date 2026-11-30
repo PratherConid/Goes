@@ -14,7 +14,7 @@
 // Type-erased neural-network evaluator used by MCTS and self-play, split as KataGo's NNEvaluator
 // splits an evaluation: prepare() builds one position's input on the CPU in whichever thread wants
 // it evaluated (thread-safe), and run() evaluates a batch of prepared inputs in one forward pass.
-// Wraps any of the four architectures (see make_evaluator(), any_model.h) or the untrained
+// Wraps any of the architectures (see make_evaluator(), any_model.h) or the untrained
 // stand-in (make_uniform_evaluator(), below) behind one interface. prepare() builds a position's
 // input from its state and its game's GameInput (make_game_input(), features.h, built once when the
 // game starts), which the input then carries, so one run() can mix boards.

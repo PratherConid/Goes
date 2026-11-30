@@ -244,6 +244,15 @@ static float clamp_scale(int value, int bit_index) {
     return std::max(0.0f, 1.0f - static_cast<float>(value) / static_cast<float>(1 << bit_index));
 }
 
+// The stoneOccupancy channels of `board` at feat_a[.][off..off+ns]: stone k one-hot, then empty.
+static void fill_occupancy(torch::TensorAccessor<float, 2>& feat_a, const std::vector<int>& board, int off, int ns) {
+    for (int i = 0; i < (int)board.size(); i++) {
+        int stone = board[i];
+        if (stone > 0) feat_a[i][off + stone - 1] = 1.0f;
+        else            feat_a[i][off + ns] = 1.0f;
+    }
+}
+
 // Computes the (N,F) feature tensor for `state` as of a given ply - shared by board_to_features()
 // (ply = state.ply_count(), i.e. "now") and history_features_at_ply() (any past ply). Every block
 // reads ply-indexed accessors (board_at(), turn_list[ply % len], legal_moves_data_at(),
@@ -304,12 +313,15 @@ static torch::Tensor board_to_features_at_ply(const BoardState& state, int ply, 
         std::string name = entry.at(0).get<std::string>();
 
         if (name == "stoneOccupancy") {
-            for (int i = 0; i < N; i++) {
-                int stone = board[i];
-                if (stone > 0) feat_a[i][off + stone - 1] = 1.0f;
-                else            feat_a[i][off + ns] = 1.0f;
-            }
+            fill_occupancy(feat_a, board, off, ns);
             off += ns + 1;
+        } else if (name == "pastOccupancy") {
+            // Plies ply-1, ..., ply-steps; one before genesis repeats ply 0.
+            int steps = entry.at(2).get<int>();
+            for (int k = 1; k <= steps; k++) {
+                fill_occupancy(feat_a, state.board_at(std::max(ply - k, 0)), off, ns);
+                off += ns + 1;
+            }
         } else if (name == "legalPlace") {
             for (int s = 1; s <= ns; s++)
                 for (int i = 0; i < N; i++)
@@ -391,7 +403,7 @@ static torch::Tensor board_to_features_at_ply(const BoardState& state, int ply, 
     return features;
 }
 
-// Convert a BoardState to model input tensors (identical for all four architectures).
+// Convert a BoardState to model input tensors (identical for every architecture).
 //
 // Returns (CPU tensors)
 //   features  : float32 (N, F)               per-node feature matrix

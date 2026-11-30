@@ -12,7 +12,8 @@ static int bits_for(int c) {
 }
 
 nlohmann::json compute_input_descr(const GameConfig& cfg, unsigned emb_dim, double embed_scale,
-                                   const std::vector<unsigned>& side_lens, int n_bound, int conn_px) {
+                                   const std::vector<unsigned>& side_lens, int n_bound, int past_occu,
+                                   int conn_px) {
     int ns     = cfg.num_stones;
     int np     = cfg.num_players;
     int tl_len = (int)cfg.turn_list.size();
@@ -49,6 +50,10 @@ nlohmann::json compute_input_descr(const GameConfig& cfg, unsigned emb_dim, doub
         total += bits;
     }
     blocks.push_back(json::array({"globalStoneBudget", global_budget_bits}));
+
+    if (past_occu > 0) {
+        blocks.push_back(json::array({"pastOccupancy", ns, past_occu})); total += past_occu * (ns + 1);
+    }
 
     if (conn_px > 0) {
         int channels = 1;
