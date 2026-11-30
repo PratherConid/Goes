@@ -358,7 +358,8 @@ static BuiltResult full_product_result(const std::vector<BoardConfig>& boards, c
     return {std::move(bc), std::move(orig_index)};
 }
 
-// Mirrors shared/clegEval.ts's buildFromNodesAndEdges().
+// Mirrors shared/clegEval.ts's buildFromNodesAndEdges(), with product()'s exception (no embedding
+// unless every board has one - see game/board_config.h).
 static BuiltResult build_from_nodes_and_edges(
     const std::vector<BoardConfig>& boards, const FullProductIndex& fpi,
     const std::set<long long>& kept_original, const std::set<std::string>& edge_keys)
@@ -367,17 +368,20 @@ static BuiltResult build_from_nodes_and_edges(
     std::vector<std::vector<int>> tuples;
     tuples.reserve(orig_index.size());
     for (long long idx : orig_index) tuples.push_back(tuple_of_full_index(fpi, idx));
+    const bool embedded = std::all_of(boards.begin(), boards.end(), [](const BoardConfig& b) { return b.emb.emb_dim() != 0; });
     std::vector<unsigned> side_lens;
-    for (auto& b : boards) side_lens.insert(side_lens.end(), b.emb.side_lens.begin(), b.emb.side_lens.end());
+    if (embedded)
+        for (auto& b : boards) side_lens.insert(side_lens.end(), b.emb.side_lens.begin(), b.emb.side_lens.end());
     size_t K = orig_index.size();
     std::vector<std::vector<double>> pos(K);
-    for (size_t i = 0; i < K; i++) {
-        pos[i].reserve(side_lens.size());
-        for (size_t k = 0; k < boards.size(); k++) {
-            auto& bp = boards[k].emb.pos[tuples[i][k]];
-            pos[i].insert(pos[i].end(), bp.begin(), bp.end());
+    if (embedded)
+        for (size_t i = 0; i < K; i++) {
+            pos[i].reserve(side_lens.size());
+            for (size_t k = 0; k < boards.size(); k++) {
+                auto& bp = boards[k].emb.pos[tuples[i][k]];
+                pos[i].insert(pos[i].end(), bp.begin(), bp.end());
+            }
         }
-    }
     std::unordered_map<long long, int> local_index_of_original;
     for (size_t i = 0; i < orig_index.size(); i++) local_index_of_original[orig_index[i]] = static_cast<int>(i);
     auto adj = zero_adj(static_cast<int>(K));

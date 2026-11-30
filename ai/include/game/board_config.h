@@ -155,7 +155,8 @@ BoardConfig quad_octarize(const BoardConfig& bc, ClegRandom& random, std::option
 // (goes_train's --embed-scale) sets. Returns bc unchanged.
 BoardConfig scale_board(const BoardConfig& bc, double factor);
 
-// Mirrors shared/boardConfig.ts's product().
+// Mirrors shared/boardConfig.ts's product(), except that the result has no embedding (emb_dim = 0)
+// unless both inputs have one: an input without one has no coordinates to tell its nodes apart.
 BoardConfig product(const BoardConfig& bc1, const BoardConfig& bc2);
 
 // Mirrors shared/boardConfig.ts's nodeInducedSubgraph().
@@ -361,9 +362,8 @@ BoardConfig hex_board(int d);
 // as hex_board's own embedding.
 BoardConfig trihex_board(int d);
 
-// Mirrors shared/boardConfig.ts's snubSquareBoard() for the connectivity, but embeds nodes the same
-// integer way as tilted_disconnected_square_board/glue_twisted_square_board (each unit square
-// rotated 45 degrees) rather than the TS side's +-30-degree floating-point layout.
+// Mirrors shared/boardConfig.ts's snubSquareBoard(), but rotates its squares by +-45 degrees in
+// place of +-30, keeping every position an integer (see the .cpp file's comment).
 BoardConfig snub_square_board(int w, int h);
 
 // Mirrors shared/boardConfig.ts's glueTwistedSquareBoard().

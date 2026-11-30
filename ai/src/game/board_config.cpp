@@ -609,18 +609,23 @@ BoardConfig scale_board(const BoardConfig& bc, double /*factor*/) {
 
 BoardConfig product(const BoardConfig& bc1, const BoardConfig& bc2) {
     int N1 = bc1.N, N2 = bc2.N;
-    std::vector<unsigned> side_lens = bc1.emb.side_lens;
-    side_lens.insert(side_lens.end(), bc2.emb.side_lens.begin(), bc2.emb.side_lens.end());
+    const bool embedded = bc1.emb.emb_dim() != 0 && bc2.emb.emb_dim() != 0;
+    std::vector<unsigned> side_lens;
+    if (embedded) {
+        side_lens = bc1.emb.side_lens;
+        side_lens.insert(side_lens.end(), bc2.emb.side_lens.begin(), bc2.emb.side_lens.end());
+    }
     auto idx = [&](int i, int j) { return i * N2 + j; };
 
     std::vector<std::vector<double>> embed(N1 * N2);
-    for (int i = 0; i < N1; i++)
-        for (int j = 0; j < N2; j++) {
-            auto& e = embed[idx(i, j)];
-            e.reserve(side_lens.size());
-            e.insert(e.end(), bc1.emb.pos[i].begin(), bc1.emb.pos[i].end());
-            e.insert(e.end(), bc2.emb.pos[j].begin(), bc2.emb.pos[j].end());
-        }
+    if (embedded)
+        for (int i = 0; i < N1; i++)
+            for (int j = 0; j < N2; j++) {
+                auto& e = embed[idx(i, j)];
+                e.reserve(side_lens.size());
+                e.insert(e.end(), bc1.emb.pos[i].begin(), bc1.emb.pos[i].end());
+                e.insert(e.end(), bc2.emb.pos[j].begin(), bc2.emb.pos[j].end());
+            }
 
     auto adj = zero_adj(N1 * N2);
     for (int i = 0; i < N1; i++)
@@ -1433,17 +1438,24 @@ tilted_disconnected_square_board(int w, int h, int g, int gap) {
 
 BoardConfig snub_square_board(int w, int h) {
     always_assert(w > 0 && h > 0, "w and h must be positive, got w=", w, " h=", h);
-    // Same 45deg-integer-rotation embedding as tilted_disconnected_square_board (gap=0, i.e. the
-    // glue_twisted_square_board case) - integer pos coordinates, unlike shared/boardConfig.ts's own
-    // literal +-30-degree floating-point layout.
+    // shared/boardConfig.ts's checkerboard of rotated squares at -45/+45 degrees in place of its
+    // -30/+30, so every corner is an integer point: both parities give the same diamond, with its
+    // corners labeled a quarter turn apart, and the corners CONN glues coincide as in TS.
     std::vector<std::vector<unsigned>> pos;
     for (int rb = 0; rb < h; rb++)
         for (int cb = 0; cb < w; cb++) {
             unsigned bx = cb * 2, by = rb * 2;
-            pos.push_back({bx + 1, by});     // NW
-            pos.push_back({bx + 2, by + 1}); // NE
-            pos.push_back({bx,     by + 1}); // SW
-            pos.push_back({bx + 1, by + 2}); // SE
+            if ((rb + cb) % 2 == 0) {            // -45 degrees
+                pos.push_back({bx,     by + 1}); // NW
+                pos.push_back({bx + 1, by});     // NE
+                pos.push_back({bx + 1, by + 2}); // SW
+                pos.push_back({bx + 2, by + 1}); // SE
+            } else {                             // +45 degrees
+                pos.push_back({bx + 1, by});     // NW
+                pos.push_back({bx + 2, by + 1}); // NE
+                pos.push_back({bx,     by + 1}); // SW
+                pos.push_back({bx + 1, by + 2}); // SE
+            }
         }
     int N = w * h * 4;
     auto adj = zero_adj(N);
