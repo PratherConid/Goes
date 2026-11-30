@@ -8,7 +8,7 @@
 #include <vector>
 #include <utility>
 
-// U-Net for policy + per-location ownership estimation on boards with a 2D integer embedding.
+// U-Net for policy + per-location ownership estimation on boards with a 2D embedding.
 //
 // The input descriptor's sideLens are padded up to a square whose side (side_)
 // is the least power of two >= both dimensions; cells outside the true board

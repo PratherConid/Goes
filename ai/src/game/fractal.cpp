@@ -6,8 +6,7 @@
 #include <numeric>
 #include <set>
 
-// Mirrors shared/fractal.ts's computeFlakeGlue(). `verts` are plain doubles used only as scratch
-// data for this one-time search - unlike Embedding::pos, they need not be exact integers and are
+// Mirrors shared/fractal.ts's computeFlakeGlue(). `verts` are scratch data for this one-time search,
 // never exposed as board positions.
 static std::vector<std::array<int, 6>> compute_flake_glue(
     const std::vector<std::vector<double>>& verts, const std::vector<std::pair<int, int>>& edges,

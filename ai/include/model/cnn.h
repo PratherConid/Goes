@@ -9,7 +9,7 @@
 #include <utility>
 
 // Plain residual CNN for policy + per-location ownership estimation on boards
-// with a 2D integer embedding. Unlike UNet, there is no pooling/downsampling:
+// with a 2D embedding. Unlike UNet, there is no pooling/downsampling:
 // every block operates at the input descriptor's sideLens (no power-of-two
 // padding either).
 //

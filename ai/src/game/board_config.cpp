@@ -13,7 +13,7 @@
 
 BoardConfig make_bc(std::vector<std::vector<int>> adj,
                      std::vector<unsigned> side_lens,
-                     std::vector<std::vector<unsigned>> pos) {
+                     std::vector<std::vector<double>> pos) {
     int N = static_cast<int>(pos.size());
     always_assert(static_cast<int>(adj.size()) == N && (N == 0 || static_cast<int>(adj[0].size()) == N),
                   "adj dimensions must match pos length");
@@ -23,7 +23,8 @@ BoardConfig make_bc(std::vector<std::vector<int>> adj,
     for (const auto& p : pos) {
         always_assert(p.size() == side_lens.size(), "pos rows must have one coordinate per side length");
         for (size_t k = 0; k < p.size(); k++)
-            always_assert(p[k] < side_lens[k], "pos coordinate must be below its side length");
+            always_assert(p[k] >= 0 && p[k] <= side_lens[k] - 1.0,
+                          "pos coordinate ", p[k], " must lie in [0, side length - 1] = [0, ", side_lens[k] - 1.0, "]");
     }
     std::vector<std::vector<int>> adlist(N);
     for (int i = 0; i < N; i++)
@@ -32,16 +33,36 @@ BoardConfig make_bc(std::vector<std::vector<int>> adj,
     return {N, std::move(adj), std::move(adlist), Embedding{std::move(side_lens), std::move(pos)}};
 }
 
+BoardConfig make_bc(std::vector<std::vector<int>> adj,
+                     std::vector<unsigned> side_lens,
+                     const std::vector<std::vector<unsigned>>& pos) {
+    std::vector<std::vector<double>> real_pos;
+    real_pos.reserve(pos.size());
+    for (const auto& p : pos) real_pos.emplace_back(p.begin(), p.end());
+    return make_bc(std::move(adj), std::move(side_lens), std::move(real_pos));
+}
+
 int num_cells(const std::vector<unsigned>& side_lens) {
     int cells = 1;
     for (unsigned s : side_lens) cells *= static_cast<int>(s);
     return cells;
 }
 
-bool fits_in(const Embedding& emb, const std::vector<unsigned>& side_lens) {
+int64_t grid_coord(double x, double scale) {
+    return static_cast<int64_t>(std::floor(x * scale + 0.5));
+}
+
+std::vector<unsigned> grid_side_lens(const Embedding& emb, double scale) {
+    std::vector<unsigned> out;
+    for (unsigned s : emb.side_lens) out.push_back(static_cast<unsigned>(grid_coord(s - 1.0, scale)) + 1);
+    return out;
+}
+
+bool fits_in(const Embedding& emb, double scale, const std::vector<unsigned>& side_lens) {
     if (emb.side_lens.size() != side_lens.size()) return false;
+    auto grid = grid_side_lens(emb, scale);
     for (size_t k = 0; k < side_lens.size(); k++)
-        if (emb.side_lens[k] > side_lens[k]) return false;
+        if (grid[k] > side_lens[k]) return false;
     return true;
 }
 
@@ -83,8 +104,9 @@ BoardConfig quotient_board(const BoardConfig& bc,
     std::vector<int> node_to_new(N);
     for (int i = 0; i < N; i++) node_to_new[i] = root_to_new[roots[i]];
 
-    // New positions: average of class members, over all emb_dim coordinates.
-    std::vector<std::vector<unsigned>> new_embed(new_n, std::vector<unsigned>(bc.emb.emb_dim(), 0u));
+    // New positions: average of class members, over all emb_dim coordinates, rounded down (TS keeps
+    // the real average), so integer positions stay integers.
+    std::vector<std::vector<double>> new_embed(new_n, std::vector<double>(bc.emb.emb_dim(), 0.0));
     std::vector<int> cnt(new_n, 0);
     for (int i = 0; i < N; i++) {
         int ni = node_to_new[i];
@@ -92,7 +114,7 @@ BoardConfig quotient_board(const BoardConfig& bc,
         cnt[ni]++;
     }
     for (int ni = 0; ni < new_n; ni++)
-        for (unsigned k = 0; k < bc.emb.emb_dim(); k++) new_embed[ni][k] /= cnt[ni];
+        for (unsigned k = 0; k < bc.emb.emb_dim(); k++) new_embed[ni][k] = std::floor(new_embed[ni][k] / cnt[ni]);
 
     auto new_adj = zero_adj(new_n);
     for (int i = 0; i < N; i++)
@@ -108,7 +130,7 @@ BoardConfig quotient_board(const BoardConfig& bc,
 BoardConfig edge_split(const BoardConfig& bc, int split_n) {
     always_assert(split_n >= 1, "splitN must be at least 1, got ", split_n);
     int N = bc.N;
-    std::vector<std::vector<unsigned>> pos(N);
+    std::vector<std::vector<double>> pos(N);
     for (int i = 0; i < N; i++) {
         pos[i].resize(bc.emb.emb_dim());
         for (unsigned k = 0; k < bc.emb.emb_dim(); k++)
@@ -120,9 +142,9 @@ BoardConfig edge_split(const BoardConfig& bc, int split_n) {
             if (!bc.adj[i][j]) continue;
             int prev = i;
             for (int k = 1; k < split_n; k++) {
-                std::vector<unsigned> np(bc.emb.emb_dim());
+                std::vector<double> np(bc.emb.emb_dim());
                 for (unsigned d = 0; d < bc.emb.emb_dim(); d++)
-                    np[d] = (unsigned)((int)pos[i][d] + k * ((int)bc.emb.pos[j][d] - (int)bc.emb.pos[i][d]));
+                    np[d] = pos[i][d] + k * (bc.emb.pos[j][d] - bc.emb.pos[i][d]);
                 int idx = (int)pos.size();
                 pos.push_back(std::move(np));
                 edges.push_back({prev, idx});
@@ -150,12 +172,12 @@ BoardConfig rectify(const BoardConfig& bc) {
     // One new node per original edge (i<j), at the midpoint - pos[i]+pos[j] is already 2x the
     // true midpoint (exact integer, no rounding).
     std::map<std::pair<int,int>, int> edge_idx;
-    std::vector<std::vector<unsigned>> pos;
+    std::vector<std::vector<double>> pos;
     for (int i = 0; i < N; i++)
         for (int j = i + 1; j < N; j++) {
             if (!bc.adj[i][j]) continue;
             edge_idx[{i, j}] = (int)pos.size();
-            std::vector<unsigned> mid(emb_dim);
+            std::vector<double> mid(emb_dim);
             for (unsigned k = 0; k < emb_dim; k++) mid[k] = bc.emb.pos[i][k] + bc.emb.pos[j][k];
             pos.push_back(std::move(mid));
         }
@@ -177,7 +199,7 @@ BoardConfig rectify(const BoardConfig& bc) {
             std::vector<double> d(emb_dim);
             double len_sq = 0;
             for (unsigned k = 0; k < emb_dim; k++) {
-                d[k] = (double)pos[mid_idx][k] - 2.0 * (double)bc.emb.pos[v][k];
+                d[k] = pos[mid_idx][k] - 2.0 * bc.emb.pos[v][k];
                 len_sq += d[k] * d[k];
             }
             double len = std::sqrt(len_sq);
@@ -211,11 +233,11 @@ BoardConfig truncate(const BoardConfig& bc) {
     // Two new nodes per original edge (i<j): near_i (2*pos[i]+pos[j]) and near_j
     // (pos[i]+2*pos[j]) - see this function's own doc comment above.
     std::map<std::pair<int,int>, std::pair<int,int>> near_idx; // (i,j) -> (near_i idx, near_j idx)
-    std::vector<std::vector<unsigned>> pos;
+    std::vector<std::vector<double>> pos;
     for (int i = 0; i < N; i++)
         for (int j = i + 1; j < N; j++) {
             if (!bc.adj[i][j]) continue;
-            std::vector<unsigned> near_i(emb_dim), near_j(emb_dim);
+            std::vector<double> near_i(emb_dim), near_j(emb_dim);
             for (unsigned k = 0; k < emb_dim; k++) {
                 near_i[k] = 2 * bc.emb.pos[i][k] + bc.emb.pos[j][k];
                 near_j[k] = bc.emb.pos[i][k] + 2 * bc.emb.pos[j][k];
@@ -256,7 +278,7 @@ BoardConfig truncate(const BoardConfig& bc) {
             std::vector<double> d(emb_dim);
             double len_sq = 0;
             for (unsigned k = 0; k < emb_dim; k++) {
-                d[k] = static_cast<double>(bc.emb.pos[u][k]) - static_cast<double>(bc.emb.pos[v][k]);
+                d[k] = bc.emb.pos[u][k] - bc.emb.pos[v][k];
                 len_sq += d[k] * d[k];
             }
             double len = std::sqrt(len_sq);
@@ -289,7 +311,7 @@ BoardConfig merge_close(const BoardConfig& bc, double dist) {
         for (int j = i + 1; j < N; j++) {
             double d2 = 0.0;
             for (unsigned k = 0; k < bc.emb.emb_dim(); k++) {
-                double diff = (double)bc.emb.pos[i][k] - (double)bc.emb.pos[j][k];
+                double diff = bc.emb.pos[i][k] - bc.emb.pos[j][k];
                 d2 += diff * diff;
             }
             if (d2 < dist2) quot.push_back({i, j});
@@ -591,7 +613,7 @@ BoardConfig product(const BoardConfig& bc1, const BoardConfig& bc2) {
     side_lens.insert(side_lens.end(), bc2.emb.side_lens.begin(), bc2.emb.side_lens.end());
     auto idx = [&](int i, int j) { return i * N2 + j; };
 
-    std::vector<std::vector<unsigned>> embed(N1 * N2);
+    std::vector<std::vector<double>> embed(N1 * N2);
     for (int i = 0; i < N1; i++)
         for (int j = 0; j < N2; j++) {
             auto& e = embed[idx(i, j)];
@@ -616,7 +638,7 @@ BoardConfig node_induced_subgraph(const BoardConfig& bc, const std::set<int>& no
     std::vector<int> kept;
     for (int i = 0; i < bc.N; i++) if (nodes.count(i)) kept.push_back(i);
 
-    std::vector<std::vector<unsigned>> embed;
+    std::vector<std::vector<double>> embed;
     embed.reserve(kept.size());
     for (int i : kept) embed.push_back(bc.emb.pos[i]);
 
@@ -639,7 +661,7 @@ static BoardConfig induced_subgraph_from_edges(
     std::vector<int> new_idx(bc.N, -1);
     for (size_t i = 0; i < kept.size(); i++) new_idx[kept[i]] = static_cast<int>(i);
 
-    std::vector<std::vector<unsigned>> embed;
+    std::vector<std::vector<double>> embed;
     embed.reserve(kept.size());
     for (int i : kept) embed.push_back(bc.emb.pos[i]);
 
@@ -1412,8 +1434,8 @@ tilted_disconnected_square_board(int w, int h, int g, int gap) {
 BoardConfig snub_square_board(int w, int h) {
     always_assert(w > 0 && h > 0, "w and h must be positive, got w=", w, " h=", h);
     // Same 45deg-integer-rotation embedding as tilted_disconnected_square_board (gap=0, i.e. the
-    // glue_twisted_square_board case) - pos coordinates must be integers, unlike
-    // shared/boardConfig.ts's own literal +-30-degree floating-point layout.
+    // glue_twisted_square_board case) - integer pos coordinates, unlike shared/boardConfig.ts's own
+    // literal +-30-degree floating-point layout.
     std::vector<std::vector<unsigned>> pos;
     for (int rb = 0; rb < h; rb++)
         for (int cb = 0; cb < w; cb++) {

@@ -173,25 +173,25 @@ std::string format_selector(const Selector& sel);
 // Mirrors shared/selector.ts's selectNode() - returns a std::set (ascending order) where TS's Set
 // iterates in insertion order.
 std::set<int> select_node(const std::vector<std::vector<int>>& adj,
-                           const std::vector<std::vector<unsigned>>& pos,
+                           const std::vector<std::vector<double>>& pos,
                            const Selector& sel, ClegRandom& random);
 
 // Mirrors shared/selector.ts's selectEdge().
 std::vector<BoardEdge> select_edge(const std::vector<std::vector<int>>& adj,
-                                    const std::vector<std::vector<unsigned>>& pos,
+                                    const std::vector<std::vector<double>>& pos,
                                     const Selector& sel, ClegRandom& random);
 
 // Mirrors shared/selector.ts's selectSimp().
 std::vector<BoardSimplex> select_simp(const std::vector<std::vector<int>>& adj,
-                                       const std::vector<std::vector<unsigned>>& pos,
+                                       const std::vector<std::vector<double>>& pos,
                                        const Selector& sel, ClegRandom& random);
 
 // Mirrors shared/selector.ts's selectTriangle().
 std::vector<BoardSimplex> select_triangle(const std::vector<std::vector<int>>& adj,
-                                           const std::vector<std::vector<unsigned>>& pos,
+                                           const std::vector<std::vector<double>>& pos,
                                            const Selector& sel, ClegRandom& random);
 
 // Mirrors shared/selector.ts's selectQuad().
 std::vector<BoardQuad> select_quad(const std::vector<std::vector<int>>& adj,
-                                    const std::vector<std::vector<unsigned>>& pos,
+                                    const std::vector<std::vector<double>>& pos,
                                     const Selector& sel, ClegRandom& random);

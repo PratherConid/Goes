@@ -17,18 +17,22 @@
 // checkpoint's _config.json, so a checkpoint stays self-describing even if this function's own
 // block formulas change later.
 //
-// Shape: {"blocks": [[name, ...args], ...], "totalDims": F, "embDim": emb_dim, "sideLens": side_lens,
-// "nBound": n_bound}. Each block's
+// Shape: {"blocks": [[name, ...args], ...], "totalDims": F, "embDim": emb_dim, "embedScale": embed_scale,
+// "sideLens": side_lens, "nBound": n_bound}. Each block's
 // args, with the top-level fields, already fully determine its width without needing a GameConfig to
 // reinterpret - see board_to_features()'s doc comment for the exact per-block
 // arg meaning and the "0 bits = absent, dense grid" convention used by
 // playerStoneBudget/globalStoneBudget. cfg's place limits may be left empty (unset); this
 // resolves them itself.
 //
+// `embed_scale` (goes_train's --embed-scale, 1 for a board without an embedding), stored as
+// "embedScale", is the grid points per embedding unit that node positions round to (NodeSlots,
+// model/features.h); `side_lens` counts grid points.
+//
 // Used identically by all four architectures for their CURRENT-ply-only input - including the
 // Transformer, whose separate, much smaller per-ply HISTORY descriptor is compute_history_descr()'s.
-nlohmann::json compute_input_descr(const GameConfig& cfg, unsigned emb_dim, const std::vector<unsigned>& side_lens,
-                                   int n_bound, int conn_px);
+nlohmann::json compute_input_descr(const GameConfig& cfg, unsigned emb_dim, double embed_scale,
+                                   const std::vector<unsigned>& side_lens, int n_bound, int conn_px);
 
 // The Transformer's per-PAST-ply descriptor, stored as TransformerConfig::history_descr
 // (model/model_config.h): just the turn position and stones, {"blocks": [["plyMod",

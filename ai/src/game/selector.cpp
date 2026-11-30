@@ -522,7 +522,7 @@ static std::vector<T> convert_objects_cmp(
 }
 
 std::set<int> select_node(const std::vector<std::vector<int>>& adj,
-                           const std::vector<std::vector<unsigned>>& pos,
+                           const std::vector<std::vector<double>>& pos,
                            const Selector& sel, ClegRandom& random) {
     if (sel.type != SelectorType{SelectorKind::Node})
         throw std::runtime_error("select_node: expected a node selector, got " + describe_selector_type(sel.type));
@@ -667,7 +667,7 @@ std::set<int> select_node(const std::vector<std::vector<int>>& adj,
 }
 
 std::vector<BoardEdge> select_edge(const std::vector<std::vector<int>>& adj,
-                                    const std::vector<std::vector<unsigned>>& pos,
+                                    const std::vector<std::vector<double>>& pos,
                                     const Selector& sel, ClegRandom& random) {
     if (sel.type != SelectorType{SelectorKind::Edge})
         throw std::runtime_error("select_edge: expected an edge selector, got " + describe_selector_type(sel.type));
@@ -811,7 +811,7 @@ std::vector<BoardEdge> select_edge(const std::vector<std::vector<int>>& adj,
 }
 
 std::vector<BoardSimplex> select_simp(const std::vector<std::vector<int>>& adj,
-                                       const std::vector<std::vector<unsigned>>& pos,
+                                       const std::vector<std::vector<double>>& pos,
                                        const Selector& sel, ClegRandom& random) {
     int n = simp_n(sel.type);
     if (n < 0)
@@ -916,7 +916,7 @@ std::vector<BoardSimplex> select_simp(const std::vector<std::vector<int>>& adj,
 }
 
 std::vector<BoardSimplex> select_triangle(const std::vector<std::vector<int>>& adj,
-                                           const std::vector<std::vector<unsigned>>& pos,
+                                           const std::vector<std::vector<double>>& pos,
                                            const Selector& sel, ClegRandom& random) {
     if (sel.type != simp_type(2))
         throw std::runtime_error(
@@ -925,7 +925,7 @@ std::vector<BoardSimplex> select_triangle(const std::vector<std::vector<int>>& a
 }
 
 std::vector<BoardQuad> select_quad(const std::vector<std::vector<int>>& adj,
-                                        const std::vector<std::vector<unsigned>>& pos,
+                                        const std::vector<std::vector<double>>& pos,
                                         const Selector& sel, ClegRandom& random) {
     if (sel.type != SelectorType{SelectorKind::Quad})
         throw std::runtime_error(

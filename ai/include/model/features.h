@@ -14,9 +14,10 @@ struct FeatureTensors {
 
 // A board's nodes' slots in the zero-extended space every network's input and output live in,
 // whose layout the input descriptor alone fixes, so one model serves - and one batch mixes -
-// every board that fits: with an embedding, node i's slot is its position's index in the
-// descriptor's sideLens box (dimension 0 fastest); without one, it is i, out of the descriptor's
-// nBound. CPU tensors, cheap (O(N * emb_dim)) to compute.
+// every board that fits: with an embedding, node i's slot is its position's grid point (grid_coord()
+// at the descriptor's embedScale, game/board_config.h) indexed in the descriptor's sideLens box
+// (dimension 0 fastest); without one, it is i, out of the descriptor's nBound. CPU tensors, cheap
+// (O(N * emb_dim)) to compute.
 struct NodeSlots {
     torch::Tensor slot;   // (N,) long - node i's slot
     torch::Tensor valid;  // (S,) float - 1 at the board's slots (S = num_node_slots())
@@ -82,9 +83,13 @@ torch::Tensor history_features_at_ply(const BoardState& state, int ply, const nl
 // (embDim > 0), else nBound.
 int num_node_slots(const nlohmann::json& descr);
 
+// `descr`'s embedScale, the grid points per embedding unit its NodeSlots round positions at (see
+// compute_input_descr()).
+double embed_scale(const nlohmann::json& descr);
+
 // bc's NodeSlots under `descr`. Throws std::runtime_error if bc doesn't fit: its embedding dimension
-// must be embDim, its N at most nBound and, with an embedding, its side lengths within sideLens
-// (fits_in(), game/board_config.h).
+// must be embDim, its N at most nBound and, with an embedding, its box at embedScale within
+// sideLens (fits_in(), game/board_config.h), with no two of its nodes on one grid point.
 NodeSlots compute_node_slots(const BoardConfig& bc, const nlohmann::json& descr);
 
 // Every flat stone-major action's slot-space index: placement (s-1)*N + i -> (s-1)*S + slot[i], pass
@@ -103,10 +108,11 @@ NeighborTiers neighbor_tiers(const BoardConfig& bc, const NodeSlots& slots);
 
 // The connImg block's channels for bc under `descr`, conn_px the block's arg: every point of the
 // sideLens box owns a cube of conn_px pixels per side, centered on the point, and every edge is drawn
-// between its two nodes' cube centers as a line one pixel wide, anti-aliased as in Xiaolin Wu's
-// algorithm generalized to any dimension (at each pixel center along the line's longest axis, weight
-// 1 is split among the pixels around the line across the other axes by linear interpolation along
-// each; overlapping lines keep the larger value). Row s lists slot s's cube, dimension 0 fastest:
+// between the cube centers of its two nodes' grid points (see NodeSlots) as a line one pixel wide,
+// anti-aliased as in Xiaolin Wu's algorithm generalized to any dimension (at each pixel center along
+// the line's longest axis, weight 1 is split among the pixels around the line across the other axes
+// by linear interpolation along each; overlapping lines keep the larger value). Row s lists slot s's
+// cube, dimension 0 fastest:
 // (S, conn_px^embDim).
 torch::Tensor render_conn_img(const BoardConfig& bc, const nlohmann::json& descr, int conn_px);
 

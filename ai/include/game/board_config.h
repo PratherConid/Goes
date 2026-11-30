@@ -6,15 +6,15 @@
 #include <optional>
 #include <set>
 
-// Mirrors shared/types.ts's Embedding, with exact-integer positions and side lengths in place of
-// embDim (emb_dim() is their count).
+// Mirrors shared/types.ts's Embedding, with side lengths in place of embDim (emb_dim() is their
+// count).
 struct Embedding {
-    // The embedding box's side lengths, one per embedding dimension - every pos[i][k] <
-    // side_lens[k]. Each construction function derives them from its own arguments and its input
-    // boards' side_lens, never from which nodes it keeps, so random node/edge removal doesn't change
-    // them.
+    // The embedding box's side lengths, one per embedding dimension - every pos[i][k] lies in
+    // [0, side_lens[k] - 1]. Each construction function derives them from its own arguments and its
+    // input boards' side_lens, never from which nodes it keeps, so random node/edge removal doesn't
+    // change them.
     std::vector<unsigned> side_lens;
-    std::vector<std::vector<unsigned>> pos; // N×emb_dim() node positions
+    std::vector<std::vector<double>> pos; // N×emb_dim() node positions
 
     unsigned emb_dim() const { return static_cast<unsigned>(side_lens.size()); }
 };
@@ -28,15 +28,29 @@ struct BoardConfig {
 
 // Mirrors shared/boardConfig.ts's make(), taking the embedding's side lengths and positions.
 BoardConfig make_bc(std::vector<std::vector<int>> adj, std::vector<unsigned> side_lens,
-                    std::vector<std::vector<unsigned>> pos);
+                    std::vector<std::vector<double>> pos);
+
+// make_bc() for a construction whose positions are all integers.
+BoardConfig make_bc(std::vector<std::vector<int>> adj, std::vector<unsigned> side_lens,
+                    const std::vector<std::vector<unsigned>>& pos);
 
 // The product of side_lens: train.cpp's default for the input descriptor's nBound (see
 // compute_input_descr()).
 int num_cells(const std::vector<unsigned>& side_lens);
 
-// Whether emb's box fits in `side_lens` (the input descriptor's sideLens - e.g. goes_train's
-// --side-lens, a standard box for boards of several sizes): as many dimensions, none longer.
-bool fits_in(const Embedding& emb, const std::vector<unsigned>& side_lens);
+// A coordinate's grid point at `scale` grid points per embedding unit (the input descriptor's
+// embedScale): round(x * scale), halves rounding up. Every network reads a node at its position's
+// grid point (compute_node_slots(), model/features.h).
+int64_t grid_coord(double x, double scale);
+
+// emb's box in grid points at `scale` (see grid_coord()): positions 0..side_lens[k]-1 round to grid
+// points 0..grid_coord(side_lens[k] - 1, scale).
+std::vector<unsigned> grid_side_lens(const Embedding& emb, double scale);
+
+// Whether emb's box at `scale` (grid_side_lens()) fits in `side_lens` (the input descriptor's
+// sideLens - e.g. goes_train's --side-lens, a standard box for boards of several sizes): as many
+// dimensions, none longer.
+bool fits_in(const Embedding& emb, double scale, const std::vector<unsigned>& side_lens);
 
 // Mirrors shared/boardConfig.ts's quotientBoard().
 BoardConfig quotient_board(const BoardConfig& bc,
@@ -136,9 +150,9 @@ BoardConfig global_centralize(const BoardConfig& bc);
 // with no exact-integer equivalent.
 BoardConfig quad_octarize(const BoardConfig& bc, ClegRandom& random, std::optional<Selector> sel = std::nullopt);
 
-// A no-op: mirrors shared/boardConfig.ts's scaleBoard() in name only. pos[] coordinates must stay
-// exact integers and are otherwise unrelated to gameplay, so multiplying them by an arbitrary factor
-// would only lose precision for no benefit. Returns bc unchanged.
+// A no-op: mirrors shared/boardConfig.ts's scaleBoard() in name only. pos[] coordinates are
+// unrelated to gameplay, and the networks read them at the scale the input descriptor's embedScale
+// (goes_train's --embed-scale) sets. Returns bc unchanged.
 BoardConfig scale_board(const BoardConfig& bc, double factor);
 
 // Mirrors shared/boardConfig.ts's product().
@@ -279,7 +293,7 @@ BoardConfig octahedron_board();
 BoardConfig orthoplex_board(int n);
 
 // Mirrors shared/boardConfig.ts's reg24CellBoard(), exact-integer - see the .cpp file's comment for
-// the +1 shift its stored pos[] coordinates need (Embedding::pos is unsigned-only).
+// the +1 shift its stored pos[] coordinates need (Embedding::pos is non-negative).
 BoardConfig reg_24_cell_board();
 
 // Mirrors shared/boardConfig.ts's reg120CellBoard(), but always produces an emb_dim = 0 board -
@@ -349,8 +363,7 @@ BoardConfig trihex_board(int d);
 
 // Mirrors shared/boardConfig.ts's snubSquareBoard() for the connectivity, but embeds nodes the same
 // integer way as tilted_disconnected_square_board/glue_twisted_square_board (each unit square
-// rotated 45 degrees) rather than the TS side's +-30-degree floating-point layout, since pos
-// coordinates must be integers here.
+// rotated 45 degrees) rather than the TS side's +-30-degree floating-point layout.
 BoardConfig snub_square_board(int w, int h);
 
 // Mirrors shared/boardConfig.ts's glueTwistedSquareBoard().

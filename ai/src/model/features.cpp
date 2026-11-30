@@ -13,30 +13,58 @@ int num_node_slots(const nlohmann::json& descr) {
                                                    : descr.at("nBound").get<int>();
 }
 
+double embed_scale(const nlohmann::json& descr) {
+    return descr.at("embedScale").get<double>();
+}
+
+// bc's nodes' grid points under `descr` (grid_coord() at its embedScale), N x emb_dim.
+static std::vector<std::vector<int64_t>> grid_points(const BoardConfig& bc, const nlohmann::json& descr) {
+    const double scale = embed_scale(descr);
+    std::vector<std::vector<int64_t>> points(bc.N, std::vector<int64_t>(bc.emb.emb_dim()));
+    for (int i = 0; i < bc.N; i++)
+        for (unsigned k = 0; k < bc.emb.emb_dim(); k++) points[i][k] = grid_coord(bc.emb.pos[i][k], scale);
+    return points;
+}
+
 NodeSlots compute_node_slots(const BoardConfig& bc, const nlohmann::json& descr) {
     const auto side_lens = descr.at("sideLens").get<std::vector<unsigned>>();
     const int n_bound = descr.at("nBound").get<int>();
+    const double scale = embed_scale(descr);
     if (bc.emb.emb_dim() != descr.at("embDim").get<unsigned>())
         throw std::runtime_error("the board's embedding dimension " + std::to_string(bc.emb.emb_dim()) +
                                  " differs from the model's embDim " + descr.at("embDim").dump());
     if (bc.N > n_bound)
         throw std::runtime_error("the board's " + std::to_string(bc.N) + " nodes exceed the model's nBound " +
                                  std::to_string(n_bound));
-    if (bc.emb.emb_dim() != 0 && !fits_in(bc.emb, side_lens))
-        throw std::runtime_error("the board's side lengths " + nlohmann::json(bc.emb.side_lens).dump() +
-                                 " don't fit in the model's sideLens " + descr.at("sideLens").dump());
+    if (bc.emb.emb_dim() != 0 && !fits_in(bc.emb, scale, side_lens))
+        throw std::runtime_error("the board's side lengths " + nlohmann::json(bc.emb.side_lens).dump() + " (" +
+                                 nlohmann::json(grid_side_lens(bc.emb, scale)).dump() + " grid points at embedScale " +
+                                 nlohmann::json(scale).dump() + ") don't fit in the model's sideLens " +
+                                 descr.at("sideLens").dump());
     const int num_slots = num_node_slots(descr);
+    const auto points = grid_points(bc, descr);
 
     auto slot  = torch::empty({bc.N}, torch::kLong);
     auto valid = torch::zeros({num_slots}, torch::kFloat32);
     auto slot_a  = slot.accessor<int64_t, 1>();
     auto valid_a = valid.accessor<float, 1>();
+    std::vector<int> node_at(num_slots, -1);
     for (int i = 0; i < bc.N; i++) {
         int64_t s = bc.emb.emb_dim() == 0 ? i : 0, stride = 1;
         for (unsigned k = 0; k < bc.emb.emb_dim(); k++) {
-            s += static_cast<int64_t>(bc.emb.pos[i][k]) * stride;
+            s += points[i][k] * stride;
             stride *= side_lens[k];
         }
+        if (const int j = node_at[s]; j >= 0) {
+            const nlohmann::json pos_i = bc.emb.pos[i], pos_j = bc.emb.pos[j];
+            throw std::runtime_error("nodes " + std::to_string(j) + " and " + std::to_string(i) +
+                                     " both land on grid point " + nlohmann::json(points[i]).dump() +
+                                     " at embedScale " + nlohmann::json(scale).dump() +
+                                     (pos_i == pos_j ? " - the board gives both the position " + pos_i.dump()
+                                                     : " (a larger goes_train --embed-scale spreads their positions " +
+                                                           pos_j.dump() + " and " + pos_i.dump() + " further apart)"));
+        }
+        node_at[s] = i;
         slot_a[i]  = s;
         valid_a[s] = 1.0f;
     }
@@ -128,13 +156,14 @@ torch::Tensor render_conn_img(const BoardConfig& bc, const nlohmann::json& descr
     std::vector<float> img(pixels, 0.0f);
     std::vector<double> a(d), b(d), frac(d);
     std::vector<int64_t> lo(d);
+    const auto points = grid_points(bc, descr);
     for (int i = 0; i < bc.N; i++)
         for (int j : bc.adlist[i]) {
             if (j < i) continue;
             size_t m = 0;  // the line's longest axis
             for (size_t k = 0; k < d; k++) {
-                a[k] = (bc.emb.pos[i][k] + 0.5) * px;
-                b[k] = (bc.emb.pos[j][k] + 0.5) * px;
+                a[k] = (points[i][k] + 0.5) * px;
+                b[k] = (points[j][k] + 0.5) * px;
                 if (std::abs(b[k] - a[k]) > std::abs(b[m] - a[m])) m = k;
             }
             if (a[m] == b[m]) continue;
@@ -376,7 +405,7 @@ static torch::Tensor board_to_features_at_ply(const BoardState& state, int ply, 
 // compute_input_descr() (model/input_descr.h) at the start of a fresh
 // training run and persisted verbatim thereafter (ModelConfig::input_descr,
 // model_config.h) - shape {"blocks": [[name, ...args], ...], "totalDims": F,
-// "embDim": emb_dim, "sideLens": side_lens, "nBound": n_bound}.
+// "embDim": emb_dim, "embedScale": embed_scale, "sideLens": side_lens, "nBound": n_bound}.
 // See board_to_features_at_ply() above for the recognized block names/args
 // and per-block fill logic (shared with this function).
 //

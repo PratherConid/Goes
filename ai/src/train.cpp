@@ -82,7 +82,8 @@ struct Args {
     int64_t swa_period_samples = 80000;
     std::string checkpoint_dir = "ai/checkpoints";
     std::string net_arch = "auto";
-    std::optional<std::vector<unsigned>> side_lens;  // default: bc.emb.side_lens
+    std::optional<double> embed_scale;               // grid points per embedding unit; default 1
+    std::optional<std::vector<unsigned>> side_lens;  // default: grid_side_lens(bc.emb, embed_scale)
     std::optional<int> n_bound;                      // overrides num_cells(side_lens)
     std::optional<int> conn_px;                      // the connImg block's cube side; CNN/UNet only
     bool cpu = false;
@@ -107,9 +108,12 @@ static void print_usage(const char* prog) {
               << "  --transformer-hidden-dim N  Transformer hidden dimension (default: 128)\n"
               << "  --num-layers N            GNN message-passing layers (default: 9)\n"
               << "  --num-attn-layers N       Transformer cross-attention layers (default: 8)\n"
-              << "  --side-lens L1,L2,...     A standard box for boards of several sizes, which every network's\n"
-              << "                            input and output are zero-extended to, containing the board's own\n"
-              << "                            side lengths (default: the board's own; any for a board without an\n"
+              << "  --embed-scale F           Grid points per embedding unit: every network reads a node at its\n"
+              << "                            position times F, rounded; no two nodes may share a grid point\n"
+              << "                            (default: 1; needs a board with an embedding)\n"
+              << "  --side-lens L1,L2,...     A standard box for boards of several sizes, in grid points, which\n"
+              << "                            every network's input and output are zero-extended to, containing the\n"
+              << "                            board's own (default: the board's own; any for a board without an\n"
               << "                            embedding)\n"
               << "  --n-bound N               The node bound sizing the liberty/groupSize features, >= the\n"
               << "                            board's node count (default: the product of the side lengths;\n"
@@ -148,7 +152,7 @@ static void print_usage(const char* prog) {
               << "  --resume TAG              Continue the run in <checkpoint-dir>/TAG - errors if its saved\n"
               << "                            config doesn't exactly match --game-config/--board-config/\n"
               << "                            architecture flags\n"
-              << "                            (including --side-lens/--n-bound/--conn-px)\n"
+              << "                            (including --embed-scale/--side-lens/--n-bound/--conn-px)\n"
               << "  --retrain TAG             Train a fresh model on <checkpoint-dir>/TAG's recorded games,\n"
               << "                            in order, into a new directory, then continue with self-play\n"
               << "                            for any remaining --iterations (exclusive with --resume)\n"
@@ -185,6 +189,7 @@ static Args parse_args(int argc, char* argv[]) {
         else if (a == "--transformer-hidden-dim") args.transformer_hidden_dim = std::stoi(need(i));
         else if (a == "--num-layers") args.num_layers = std::stoi(need(i));
         else if (a == "--num-attn-layers") args.num_attn_layers = std::stoi(need(i));
+        else if (a == "--embed-scale") { args.embed_scale = std::stod(need(i)); positive(a, *args.embed_scale); }
         else if (a == "--side-lens") {
             auto lens = parse_int_list(a, need(i), 1);
             args.side_lens.emplace(lens.begin(), lens.end());
@@ -254,7 +259,7 @@ template <class... Parts>
 
 // ── Model factory ─────────────────────────────────────────────────────────────
 
-// The architecture actually used: CNN/UNet need a 2D integer embedding (emb_dim == 2), which "auto"
+// The architecture actually used: CNN/UNet need a 2D embedding (emb_dim == 2), which "auto"
 // prefers; otherwise the GNN. The Transformer needs an embedding (emb_dim > 0). Throws if the board,
 // the game config or --conn-px doesn't fit it.
 static std::string effective_arch(const Args& args, const GameConfig& game_cfg, unsigned emb_dim) {
@@ -286,27 +291,36 @@ static std::string effective_arch(const Args& args, const GameConfig& game_cfg, 
     return arch;
 }
 
-// The slot-space box every network's input and output are zero-extended to, and the node bound
-// sizing the liberty/groupSize features (see compute_input_descr()).
+// The grid points per embedding unit, the slot-space box (in grid points) every network's input and
+// output are zero-extended to, and the node bound sizing the liberty/groupSize features (see
+// compute_input_descr()).
 struct InputBounds {
+    double embed_scale;
     std::vector<unsigned> side_lens;
     int n_bound;
 };
 
-// --side-lens/--n-bound, defaulting to the reference board's own; throws unless they contain it.
+// --embed-scale/--side-lens/--n-bound, defaulting to 1 and the reference board's own; throws unless
+// they contain it.
 static InputBounds input_bounds(const Args& args, const BoardConfig& bc) {
-    std::vector<unsigned> side_lens = args.side_lens.value_or(bc.emb.side_lens);
-    if (bc.emb.emb_dim() != 0 && !fits_in(bc.emb, side_lens))
-        fail("--side-lens ", json(side_lens).dump(), " doesn't contain the board's side lengths ",
-             json(bc.emb.side_lens).dump());
+    if (args.embed_scale && bc.emb.emb_dim() == 0)
+        fail("--embed-scale needs a board with an embedding (this one has emb_dim=0)");
+    const double embed_scale = args.embed_scale.value_or(1.0);
+    const std::vector<unsigned> grid = grid_side_lens(bc.emb, embed_scale);
+    std::vector<unsigned> side_lens = args.side_lens.value_or(grid);
+    if (bc.emb.emb_dim() != 0 && !fits_in(bc.emb, embed_scale, side_lens))
+        fail("--side-lens ", json(side_lens).dump(), " doesn't contain the board's ", json(grid).dump(),
+             " grid points (side lengths ", json(bc.emb.side_lens).dump(), " at --embed-scale ", embed_scale, ")");
     if (!args.n_bound && side_lens.empty())
         fail("a board without an embedding needs --n-bound or --side-lens (an upper bound on its node count)");
     const int n_bound = args.n_bound.value_or(num_cells(side_lens));
     if (n_bound < bc.N)
         fail("nBound ", n_bound, (args.n_bound ? " (--n-bound)" : " (the product of the side lengths)"),
              " is below the board's node count ", bc.N);
-    std::cout << "sideLens=" << json(side_lens).dump() << "  nBound=" << n_bound << std::endl;
-    return {side_lens, n_bound};
+    std::cout << "sideLens=" << json(side_lens).dump() << "  nBound=" << n_bound;
+    if (bc.emb.emb_dim() != 0) std::cout << "  embedScale=" << embed_scale;
+    std::cout << std::endl;
+    return {embed_scale, side_lens, n_bound};
 }
 
 // Self-play's network evaluation devices; network server thread i uses the (i mod count)-th.
@@ -333,7 +347,8 @@ static std::vector<torch::Device> selfplay_devices(const Args& args, torch::Devi
 static std::unique_ptr<ModelConfig> make_model_config(const Args& args, const std::string& arch,
                                                       const GameConfig& game_cfg, unsigned emb_dim,
                                                       const InputBounds& bounds) {
-    json input_descr = compute_input_descr(game_cfg, emb_dim, bounds.side_lens, bounds.n_bound, args.conn_px.value_or(0));
+    json input_descr = compute_input_descr(game_cfg, emb_dim, bounds.embed_scale, bounds.side_lens, bounds.n_bound,
+                                           args.conn_px.value_or(0));
     int in_dim = input_descr.at("totalDims").get<int>();
     if (arch == "cnn") return std::make_unique<CNNConfig>(in_dim, args.cnn_hidden_dim, input_descr, args.cnn_conv_size);
     if (arch == "unet") return std::make_unique<UNetConfig>(in_dim, args.unet_hidden_dim, input_descr);

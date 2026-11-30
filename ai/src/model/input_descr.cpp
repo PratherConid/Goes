@@ -11,8 +11,8 @@ static int bits_for(int c) {
     return b;
 }
 
-nlohmann::json compute_input_descr(const GameConfig& cfg, unsigned emb_dim, const std::vector<unsigned>& side_lens,
-                                   int n_bound, int conn_px) {
+nlohmann::json compute_input_descr(const GameConfig& cfg, unsigned emb_dim, double embed_scale,
+                                   const std::vector<unsigned>& side_lens, int n_bound, int conn_px) {
     int ns     = cfg.num_stones;
     int np     = cfg.num_players;
     int tl_len = (int)cfg.turn_list.size();
@@ -56,7 +56,8 @@ nlohmann::json compute_input_descr(const GameConfig& cfg, unsigned emb_dim, cons
         blocks.push_back(json::array({"connImg", conn_px})); total += channels;
     }
 
-    return {{"blocks", blocks}, {"totalDims", total}, {"embDim", emb_dim}, {"sideLens", side_lens}, {"nBound", n_bound}};
+    return {{"blocks", blocks}, {"totalDims", total}, {"embDim", emb_dim}, {"embedScale", embed_scale},
+            {"sideLens", side_lens}, {"nBound", n_bound}};
 }
 
 nlohmann::json compute_history_descr(const GameConfig& cfg) {

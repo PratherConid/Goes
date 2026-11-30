@@ -370,7 +370,7 @@ static BuiltResult build_from_nodes_and_edges(
     std::vector<unsigned> side_lens;
     for (auto& b : boards) side_lens.insert(side_lens.end(), b.emb.side_lens.begin(), b.emb.side_lens.end());
     size_t K = orig_index.size();
-    std::vector<std::vector<unsigned>> pos(K);
+    std::vector<std::vector<double>> pos(K);
     for (size_t i = 0; i < K; i++) {
         pos[i].reserve(side_lens.size());
         for (size_t k = 0; k < boards.size(); k++) {
@@ -505,7 +505,7 @@ static void parse_hcublat_bounds(const ClegValue& bounds_val, std::vector<int>& 
 }
 
 // Mirrors shared/clegEval.ts's buildSubHcublat(), except for the embedding: Embedding::pos is
-// non-negative-integer-only, so instead of recenterPositions() each surviving node's position
+// non-negative, so instead of recenterPositions() each surviving node's position
 // (`pos`) is its local, 0-based lattice coordinate (hypercuboid_board's convention). `cond`/`econd`
 // still receive the real absolute coordinates (`abs_pos`), as in TS.
 static ClegValue build_sub_hcublat(
