@@ -104,8 +104,7 @@ BoardConfig quotient_board(const BoardConfig& bc,
     std::vector<int> node_to_new(N);
     for (int i = 0; i < N; i++) node_to_new[i] = root_to_new[roots[i]];
 
-    // New positions: average of class members, over all emb_dim coordinates, rounded down (TS keeps
-    // the real average), so integer positions stay integers.
+    // New positions: average of class members, over all emb_dim coordinates.
     std::vector<std::vector<double>> new_embed(new_n, std::vector<double>(bc.emb.emb_dim(), 0.0));
     std::vector<int> cnt(new_n, 0);
     for (int i = 0; i < N; i++) {
@@ -114,7 +113,7 @@ BoardConfig quotient_board(const BoardConfig& bc,
         cnt[ni]++;
     }
     for (int ni = 0; ni < new_n; ni++)
-        for (unsigned k = 0; k < bc.emb.emb_dim(); k++) new_embed[ni][k] = std::floor(new_embed[ni][k] / cnt[ni]);
+        for (unsigned k = 0; k < bc.emb.emb_dim(); k++) new_embed[ni][k] /= cnt[ni];
 
     auto new_adj = zero_adj(new_n);
     for (int i = 0; i < N; i++)
@@ -159,9 +158,9 @@ BoardConfig edge_split(const BoardConfig& bc, int split_n) {
 }
 
 BoardConfig rectify(const BoardConfig& bc) {
-    // A real (always-active) check, not assert(): an emb_dim=0 board (e.g. dodeca/icosa/regpoly, or
-    // triform/sqform output - see board_config.h) has no edge directions, and the convex-hull LP
-    // would silently return no edges on 0-dimensional points rather than failing loudly.
+    // A real (always-active) check, not assert(): an emb_dim=0 board (e.g. dodeca/icosa/ap, or
+    // localReplace/globalCentralize output - see board_config.h) has no edge directions, and the
+    // convex-hull LP would silently return no edges on 0-dimensional points rather than failing loudly.
     if (bc.emb.emb_dim() == 0)
         throw std::runtime_error(
             "rectify: requires a real (non-zero) embedding, got emb_dim=0 - this board has no "
@@ -297,9 +296,10 @@ BoardConfig truncate(const BoardConfig& bc) {
 BoardConfig merge_close(const BoardConfig& bc, double dist) {
     always_assert(dist > 0, "dist must be positive, got ", dist);
     // A real (always-active) check, not assert() - merge_close needs real coordinates to compute a
-    // meaningful distance. Left unchecked, an emb_dim=0 board (e.g. dodeca/icosa/regpoly, or
-    // triform/sqform output - see board_config.h) makes every pairwise distance compute to 0 (the
-    // loop over emb_dim coordinates never runs), silently collapsing the entire board into one node.
+    // meaningful distance. Left unchecked, an emb_dim=0 board (e.g. dodeca/icosa/ap, or
+    // localReplace/globalCentralize output - see board_config.h) makes every pairwise distance
+    // compute to 0 (the loop over emb_dim coordinates never runs), silently collapsing the entire
+    // board into one node.
     if (bc.emb.emb_dim() == 0)
         throw std::runtime_error(
             "merge_close: requires a real (non-zero) embedding, got emb_dim=0 - this board has no "
@@ -322,6 +322,11 @@ BoardConfig merge_close(const BoardConfig& bc, double dist) {
 BoardConfig generic_form(const BoardConfig& bc, int w, const std::vector<FormSelector>& sels, ClegRandom& random) {
     always_assert(w >= 1, "w must be at least 1, got ", w);
     int N = bc.N;
+    const unsigned emb_dim = bc.emb.emb_dim();
+    const int scale = std::max(w - 1, 1);
+    std::vector<std::vector<double>> scaled_pos = bc.emb.pos;
+    for (auto& p : scaled_pos)
+        for (double& v : p) v *= scale;
 
     std::set<std::pair<int,int>> is_face_side; // (p,q), p<q - an original edge consumed by some face
     // canonical (p,q), p<q -> per-face boundary getters, oriented p (k=0) to q (k=w-1) by add_side.
@@ -336,7 +341,8 @@ BoardConfig generic_form(const BoardConfig& bc, int w, const std::vector<FormSel
         edge_to_seqs[key].push_back(std::move(oriented));
     };
 
-    // TS's extraEdges; no extraPos counterpart, since the result is emb_dim=0 (see board_config.h).
+    // TS's extraPos (indexed by global index - N) and extraEdges.
+    std::vector<std::vector<double>> extra_pos;
     std::vector<std::pair<int,int>> extra_edges;
     int next_idx = N;
 
@@ -344,10 +350,24 @@ BoardConfig generic_form(const BoardConfig& bc, int w, const std::vector<FormSel
     auto build_quad_grid_lattice = [&](const std::vector<BoardQuad>& quads, const std::vector<std::pair<int,int>>& dirs) {
         int n_face = w * w;
         auto local_idx = [&](int i, int j) { return i * w + j; };
+        const double denom = (w - 1) * (w - 1);
         for (auto& [A, B, C, D] : quads) {
             int offset = next_idx;
             next_idx += n_face;
+            extra_pos.resize(next_idx - N);
             auto global_idx = [=](int i, int j) { return offset + local_idx(i, j); };
+            const auto &corner_a = scaled_pos[A], &corner_b = scaled_pos[B], &corner_c = scaled_pos[C],
+                       &corner_d = scaled_pos[D];
+            for (int i = 0; i < w; i++)
+                for (int j = 0; j < w; j++) {
+                    const double wa = (w - 1 - i) * (w - 1 - j), wb = (w - 1 - i) * j;
+                    const double wc = i * j, wd = i * (w - 1 - j);
+                    auto& p = extra_pos[global_idx(i, j) - N];
+                    p.resize(emb_dim);
+                    for (unsigned k = 0; k < emb_dim; k++)
+                        p[k] = w == 1 ? (corner_a[k] + corner_b[k] + corner_c[k] + corner_d[k]) / 4
+                                      : (wa * corner_a[k] + wb * corner_b[k] + wc * corner_c[k] + wd * corner_d[k]) / denom;
+                }
             for (int i = 0; i < w; i++)
                 for (int j = 0; j < w; j++)
                     for (auto& [di, dj] : dirs) {
@@ -377,7 +397,18 @@ BoardConfig generic_form(const BoardConfig& bc, int w, const std::vector<FormSel
                 int A = simplex.nodes[0], B = simplex.nodes[1], C = simplex.nodes[2];
                 int offset = next_idx;
                 next_idx += n_face;
+                extra_pos.resize(next_idx - N);
                 auto global_idx = [=](int i, int j) { return offset + local_idx(i, j); };
+                const auto &corner_a = scaled_pos[A], &corner_b = scaled_pos[B], &corner_c = scaled_pos[C];
+                for (int i = 0; i < w; i++)
+                    for (int j = 0; j <= i; j++) {
+                        const double a = w - 1 - i, b = i - j, c = j;
+                        auto& p = extra_pos[global_idx(i, j) - N];
+                        p.resize(emb_dim);
+                        for (unsigned k = 0; k < emb_dim; k++)
+                            p[k] = w == 1 ? (corner_a[k] + corner_b[k] + corner_c[k]) / 3
+                                          : (a * corner_a[k] + b * corner_b[k] + c * corner_c[k]) / (w - 1);
+                    }
                 for (int i = 0; i < w; i++)
                     for (int j = 0; j <= i; j++)
                         for (auto& d : dirs) {
@@ -409,11 +440,30 @@ BoardConfig generic_form(const BoardConfig& bc, int w, const std::vector<FormSel
             auto primary_idx = [&](int i, int j) { return i * w + j; };
             auto center_idx = [&](int i, int j) { return n_primary + i * (w - 1) + j; };
             int n_face = n_primary + (w - 1) * (w - 1);
+            const double denom = (w - 1) * (w - 1);
             for (auto& [A, B, C, D] : quads) {
                 int offset = next_idx;
                 next_idx += n_face;
+                extra_pos.resize(next_idx - N);
                 auto global_primary = [=](int i, int j) { return offset + primary_idx(i, j); };
                 auto global_center = [=](int i, int j) { return offset + center_idx(i, j); };
+                const auto &corner_a = scaled_pos[A], &corner_b = scaled_pos[B], &corner_c = scaled_pos[C],
+                           &corner_d = scaled_pos[D];
+                auto bilinear = [&](double i, double j) {
+                    const double wa = (w - 1 - i) * (w - 1 - j), wb = (w - 1 - i) * j;
+                    const double wc = i * j, wd = i * (w - 1 - j);
+                    std::vector<double> p(emb_dim);
+                    for (unsigned k = 0; k < emb_dim; k++)
+                        p[k] = w == 1 ? (corner_a[k] + corner_b[k] + corner_c[k] + corner_d[k]) / 4
+                                      : (wa * corner_a[k] + wb * corner_b[k] + wc * corner_c[k] + wd * corner_d[k]) / denom;
+                    return p;
+                };
+                for (int i = 0; i < w; i++)
+                    for (int j = 0; j < w; j++)
+                        extra_pos[global_primary(i, j) - N] = bilinear(i, j);
+                for (int i = 0; i < w - 1; i++)
+                    for (int j = 0; j < w - 1; j++)
+                        extra_pos[global_center(i, j) - N] = bilinear(i + 0.5, j + 0.5);
                 for (int i = 0; i < w - 1; i++)
                     for (int j = 0; j < w - 1; j++) {
                         extra_edges.push_back({global_center(i, j), global_primary(i, j)});
@@ -434,6 +484,9 @@ BoardConfig generic_form(const BoardConfig& bc, int w, const std::vector<FormSel
     }
 
     int total_n = next_idx;
+    std::vector<std::vector<double>> pos = std::move(scaled_pos);
+    pos.insert(pos.end(), std::make_move_iterator(extra_pos.begin()), std::make_move_iterator(extra_pos.end()));
+
     auto adj = zero_adj(total_n);
     for (int i = 0; i < N; i++)
         for (int j = i + 1; j < N; j++) {
@@ -452,8 +505,8 @@ BoardConfig generic_form(const BoardConfig& bc, int w, const std::vector<FormSel
             for (int k = 0; k < w; k++) quot.push_back({seqs[0](k), seqs[s](k)});
     }
 
-    std::vector<std::vector<unsigned>> embed(total_n); // emb_dim=0 - see board_config.h's doc comment
-    BoardConfig combined = make_bc(std::move(adj), {}, std::move(embed));
+    BoardConfig combined = make_bc(std::move(adj), scaled_side_lens(bc.emb.side_lens, static_cast<unsigned>(scale)),
+                                   std::move(pos));
     return quotient_board(combined, quot);
 }
 
@@ -970,28 +1023,43 @@ BoardConfig simplex_board(double meshdim, double dim_arg, double w_arg) {
     return make_bc(std::move(adj), std::vector<unsigned>(dim, static_cast<unsigned>(w)), std::move(pos));
 }
 
+// Mirrors shared/boardConfig.ts's regularPolygonBoard(), with every position shifted by the
+// circumradius r, so the polygon lies in [0, 2r] along both axes (side lengths ceil(2r) + 1).
 BoardConfig regular_polygon_board(int n) {
     always_assert(n >= 3, "n must be at least 3, got ", n);
+    const double pi = std::acos(-1.0);
+    const double r = 1 / (2 * std::sin(pi / n));
+    std::vector<std::vector<double>> pos;
+    for (int k = 0; k < n; k++) {
+        const double theta = (2 * pi * k) / n;
+        pos.push_back({r + r * std::cos(theta), r + r * std::sin(theta)});
+    }
     auto adj = zero_adj(n);
     for (int k = 0; k < n; k++) {
         int next = (k + 1) % n;
         adj[k][next] = 1;
         adj[next][k] = 1;
     }
-    std::vector<std::vector<unsigned>> embed(n); // emb_dim=0: every node's pos[] is empty
-    return make_bc(std::move(adj), {}, std::move(embed));
+    const unsigned side = static_cast<unsigned>(std::ceil(2 * r)) + 1;
+    return make_bc(std::move(adj), {side, side}, std::move(pos));
 }
 
-// Mirrors shared/boardConfig.ts's starBoard(), adjacency only (emb_dim=0 - see board_config.h).
+// Mirrors shared/boardConfig.ts's starBoard(), with every position shifted by 1, so the star lies
+// in [0, 2] along both axes.
 BoardConfig star_board(int n) {
     always_assert(n >= 1, "n must be at least 1, got ", n);
+    const double pi = std::acos(-1.0);
+    std::vector<std::vector<double>> pos = {{1, 1}};
+    for (int k = 0; k < n; k++) {
+        const double theta = (2 * pi * k) / n;
+        pos.push_back({1 + std::cos(theta), 1 + std::sin(theta)});
+    }
     auto adj = zero_adj(n + 1);
     for (int k = 1; k <= n; k++) {
         adj[0][k] = 1;
         adj[k][0] = 1;
     }
-    std::vector<std::vector<unsigned>> embed(n + 1); // emb_dim=0
-    return make_bc(std::move(adj), {}, std::move(embed));
+    return make_bc(std::move(adj), {3u, 3u}, std::move(pos));
 }
 
 // Mirrors shared/boardConfig.ts's tetrahedronBoard().
@@ -1044,16 +1112,17 @@ BoardConfig octahedron_board() {
     return orthoplex_board(3);
 }
 
-// Mirrors shared/boardConfig.ts's orthoplexBoard(), but with integer coordinates in place of TS's
-// +-1/sqrt(2): vertex 2k (the "+" pole on axis k) has coordinate k = 2, vertex 2k+1 (the "-" pole)
-// has coordinate k = 1, every other coordinate 0; connectivity is unaffected.
+// Mirrors shared/boardConfig.ts's orthoplexBoard(), but with the vertices at distance 1 from the
+// center instead of 1/sqrt(2), and every coordinate shifted by +1 (nonnegative integers): vertex 2k
+// (the "+" pole on axis k) has coordinate k = 2, vertex 2k+1 (the "-" pole) has coordinate k = 0,
+// every other coordinate 1.
 BoardConfig orthoplex_board(int n) {
     always_assert(n >= 1, "n must be at least 1, got ", n);
     int N = 2 * n;
-    std::vector<std::vector<unsigned>> pos(N, std::vector<unsigned>(n, 0u));
+    std::vector<std::vector<unsigned>> pos(N, std::vector<unsigned>(n, 1u));
     for (int k = 0; k < n; k++) {
         pos[2 * k][k] = 2u;
-        pos[2 * k + 1][k] = 1u;
+        pos[2 * k + 1][k] = 0u;
     }
     auto adj = zero_adj(N);
     auto antipode = [](int i) { return i % 2 == 0 ? i + 1 : i - 1; };

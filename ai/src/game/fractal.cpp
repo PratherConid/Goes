@@ -257,7 +257,7 @@ const FractalDescr& octahedron_fractal_descr() {
     static bool computed = false;
     if (computed) return descr;
 
-    const double edge_scale = 1.0 / std::sqrt(2.0); // matches orthoplex_board()'s own unit-edge scale
+    const double edge_scale = 1.0 / std::sqrt(2.0); // matches shared/boardConfig.ts's orthoplexBoard()
     std::vector<std::vector<double>> verts(6, std::vector<double>(3, 0.0));
     for (int k = 0; k < 3; k++) {
         verts[2 * k][k] = edge_scale;

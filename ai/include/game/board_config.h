@@ -85,24 +85,23 @@ struct FormSelector {
     bool operator==(const FormSelector& other) const { return kind == other.kind && sel == other.sel; }
 };
 
-// Mirrors shared/boardConfig.ts's genericForm(), but always produces an emb_dim = 0 board
-// (adjacency only, regardless of bc's own embedding): the TS side's interpolated lattice positions
-// are generally non-integer, and every C++ board with a non-zero emb_dim is exact-integer.
+// Mirrors shared/boardConfig.ts's genericForm(). The box is bc's scaled the same way as its
+// positions, by max(w - 1, 1); a bc without an embedding gives a result without one.
 BoardConfig generic_form(const BoardConfig& bc, int w, const std::vector<FormSelector>& sels, ClegRandom& random);
 
-// Mirrors shared/boardConfig.ts's triangleForm(); emb_dim = 0 output, same as generic_form().
+// Mirrors shared/boardConfig.ts's triangleForm().
 BoardConfig triangle_form(const BoardConfig& bc, int w, ClegRandom& random, std::optional<Selector> sel = std::nullopt);
 
-// Mirrors shared/boardConfig.ts's quadForm(); emb_dim = 0 output, same as generic_form().
+// Mirrors shared/boardConfig.ts's quadForm().
 BoardConfig quad_form(const BoardConfig& bc, int w, ClegRandom& random, std::optional<Selector> sel = std::nullopt);
 
-// Mirrors shared/boardConfig.ts's quadDiagForm(); emb_dim = 0 output, same as generic_form().
+// Mirrors shared/boardConfig.ts's quadDiagForm().
 BoardConfig quad_diag_form(const BoardConfig& bc, int w, ClegRandom& random, std::optional<Selector> sel = std::nullopt);
 
-// Mirrors shared/boardConfig.ts's quadKnightForm(); emb_dim = 0 output, same as generic_form().
+// Mirrors shared/boardConfig.ts's quadKnightForm().
 BoardConfig quad_knight_form(const BoardConfig& bc, int w, ClegRandom& random, std::optional<Selector> sel = std::nullopt);
 
-// Mirrors shared/boardConfig.ts's quadBishopForm(); emb_dim = 0 output, same as generic_form().
+// Mirrors shared/boardConfig.ts's quadBishopForm().
 BoardConfig quad_bishop_form(const BoardConfig& bc, int w, ClegRandom& random, std::optional<Selector> sel = std::nullopt);
 
 // Mirrors shared/types.ts's LocalReplaceSelector; `sel` nullopt = TS's omitted `sel`.
@@ -118,7 +117,7 @@ struct LocalReplaceSelector {
 
 // Mirrors shared/boardConfig.ts's genericLocalReplace(), but always produces an emb_dim = 0 board
 // (adjacency only, regardless of bc's own embedding): the TS side's barycenter/apex positions are
-// generally non-integer - same reasoning as generic_form().
+// generally non-integer.
 BoardConfig generic_local_replace(const BoardConfig& bc, const std::vector<LocalReplaceSelector>& selectors, ClegRandom& random);
 
 // Mirrors shared/boardConfig.ts's simpCentralize().
@@ -266,14 +265,12 @@ BoardConfig sierpinski_simplex_board(double dim, double n);
 // sierpinski_simplex_board() (see the .cpp file's comment).
 BoardConfig simplex_board(double meshdim, double dim, double w);
 
-// Mirrors shared/boardConfig.ts's regularPolygonBoard() connectivity only: a unit-edge regular
-// n-gon has no exact-integer embedding for general n, so this uses emb_dim = 0 and an empty pos[]
-// per node. Only CNN/UNet need real 2D coordinates (see cnn.cpp/unet.cpp), and this board isn't
-// grid-shaped anyway, so nothing is lost.
+// Mirrors shared/boardConfig.ts's regularPolygonBoard(), shifted to nonnegative positions (see the
+// .cpp file's comment).
 BoardConfig regular_polygon_board(int n);
 
-// Mirrors shared/boardConfig.ts's starBoard() connectivity only - same emb_dim = 0 approach as
-// regular_polygon_board, for the same reason.
+// Mirrors shared/boardConfig.ts's starBoard(), shifted to nonnegative positions (see the .cpp
+// file's comment).
 BoardConfig star_board(int n);
 
 // Mirrors shared/boardConfig.ts's tetrahedronBoard(), so it inherits simplex_board()'s
@@ -288,9 +285,9 @@ BoardConfig diamond_cubic_board(double w);
 // Mirrors shared/boardConfig.ts's octahedronBoard().
 BoardConfig octahedron_board();
 
-// Mirrors shared/boardConfig.ts's orthoplexBoard(), but with integer coordinates in place of
-// +-1/sqrt(2): vertex 2k has coordinate k = 2, vertex 2k+1 has coordinate k = 1, every other
-// coordinate 0.
+// Mirrors shared/boardConfig.ts's orthoplexBoard(), scaled so every vertex is at distance 1 from the
+// center and shifted by +1: vertex 2k has coordinate k = 2, vertex 2k+1 has coordinate k = 0, every
+// other coordinate 1.
 BoardConfig orthoplex_board(int n);
 
 // Mirrors shared/boardConfig.ts's reg24CellBoard(), exact-integer - see the .cpp file's comment for
@@ -305,12 +302,12 @@ BoardConfig reg_120_cell_board();
 // reg_120_cell_board().
 BoardConfig reg_600_cell_board();
 
-// Mirrors shared/boardConfig.ts's antiprismBoard() connectivity only - same emb_dim = 0 approach as
-// regular_polygon_board (the circumradius/height are irrational for essentially every n).
+// Mirrors shared/boardConfig.ts's antiprismBoard() connectivity only: emb_dim = 0 and an empty pos[]
+// per node (the circumradius/height are irrational for essentially every n).
 BoardConfig antiprism_board(int n);
 
 // Mirrors shared/boardConfig.ts's dodecahedronBoard() connectivity only - same emb_dim = 0 approach
-// as regular_polygon_board (dodecahedron vertices are inherently irrational).
+// as antiprism_board (dodecahedron vertices are inherently irrational).
 BoardConfig dodecahedron_board();
 
 // Mirrors shared/boardConfig.ts's icosahedronBoard() connectivity only - same emb_dim = 0 approach,
