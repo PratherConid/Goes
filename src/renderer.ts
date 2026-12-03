@@ -199,6 +199,23 @@ const DRAG_THRESHOLD_PX = 4;
 // own radius without mixing pixel-space and natural-unit-space quantities.
 const STONE_RADIUS_FACTOR = 0.42;
 
+// A territory-estimate pie chart's radius as a fraction of a stone's.
+const ESTIMATE_PIE_RADIUS_RATIO = 2 / 3;
+
+// Per node, a distribution over classes 0..numStones: the stone type s that ends up owning it,
+// by occupying it or holding it as territory - disjoint outcomes, so it's
+// stoneOwnership[s] + territoryOwnership[s] - with class 0 the rest (empty and no one's). The two
+// are separate heads' estimates, so where they sum past 1 they're scaled down to 1.
+function estimatedPointOwnership(aidata: AIData): number[][] {
+    return aidata.stoneOwnership.map((stoneRow, i) => {
+        const owned = stoneRow.map((p, s) => (s === 0 ? 0 : p + aidata.territoryOwnership[i][s]));
+        const total = owned.reduce((a, b) => a + b, 0);
+        if (total > 1) return owned.map(p => p / total);
+        owned[0] = 1 - total;
+        return owned;
+    });
+}
+
 // ── layout helper ────────────────────────────────────────────────────────────
 
 // Given a board size w×h, compute how to map board coordinates to screen pixels.
@@ -357,6 +374,35 @@ function drawTerritorySquare(
     g.appendChild(r);
 }
 
+// A pie chart: one wedge per [fraction, color] slice, clockwise from 12 o'clock, the fractions
+// summing to at most 1 - the rest of the disc is left undrawn. A slice of (almost) the whole disc
+// is drawn as a circle, since an SVG arc can't end where it starts.
+function drawPie(
+    g: SVGElement, sx: number, sy: number, r: number, slices: [number, string][], alpha: number,
+): void {
+    const pie = document.createElementNS(SVG_NS, 'g');
+    if (alpha !== 1) pie.setAttribute('opacity', String(alpha));
+    const at = (turns: number) => [sx + r * Math.sin(2 * Math.PI * turns), sy - r * Math.cos(2 * Math.PI * turns)];
+    let start = 0;
+    for (const [frac, color] of slices) {
+        let wedge: SVGElement;
+        if (frac >= 1 - 1e-6) {
+            wedge = document.createElementNS(SVG_NS, 'circle');
+            wedge.setAttribute('cx', String(sx));
+            wedge.setAttribute('cy', String(sy));
+            wedge.setAttribute('r', String(r));
+        } else {
+            const [x0, y0] = at(start), [x1, y1] = at(start + frac);
+            wedge = document.createElementNS(SVG_NS, 'path');
+            wedge.setAttribute('d', `M ${sx} ${sy} L ${x0} ${y0} A ${r} ${r} 0 ${frac > 0.5 ? 1 : 0} 1 ${x1} ${y1} Z`);
+        }
+        wedge.setAttribute('fill', color);
+        pie.appendChild(wedge);
+        start += frac;
+    }
+    g.appendChild(pie);
+}
+
 // Everything drawBoardFull can draw, tagged with the depth (z, after camera rotation - larger is
 // nearer, see boardLayout()) it should be painter's-algorithm-sorted by, plus the exact argument
 // tuple its drawing function above takes. A grid line's depth is its FAR endpoint's (the smaller of
@@ -369,7 +415,8 @@ type DrawItem =
     | { kind: 'gridLine'; depth: number; args: [number, number, number, number, number, number, string] }
     | { kind: 'starPoint'; depth: number; args: [number, number, number, number] }
     | { kind: 'stone'; depth: number; args: [number, number, number, string, string | null, number] }
-    | { kind: 'territorySquare'; depth: number; args: [number, number, number, string, number] };
+    | { kind: 'territorySquare'; depth: number; args: [number, number, number, string, number] }
+    | { kind: 'pie'; depth: number; args: [number, number, number, [number, string][], number] };
 
 function drawItem(g: SVGElement, defs: SVGDefsElement, item: DrawItem): void {
     switch (item.kind) {
@@ -377,6 +424,7 @@ function drawItem(g: SVGElement, defs: SVGDefsElement, item: DrawItem): void {
         case 'starPoint': return drawStarPoint(g, ...item.args);
         case 'stone': return drawStone(g, ...item.args);
         case 'territorySquare': return drawTerritorySquare(g, ...item.args);
+        case 'pie': return drawPie(g, ...item.args);
     }
 }
 
@@ -387,6 +435,9 @@ function drawItem(g: SVGElement, defs: SVGDefsElement, item: DrawItem): void {
 // nodes illegal for every offered stone are marked with COLOR_ILLEGAL.
 // territoryOwner: if non-null, each node with territoryOwner[i] > 0 is marked with a small
 // square (side = cell/4, grey-lined with stroke-width = side/6) colored by that stone type.
+// ownershipEstimate: if non-null, estimatedPointOwnership()'s per-node distributions - each node
+// gets a pie chart (ESTIMATE_PIE_RADIUS_RATIO of a stone's radius, drawn over its stone) with a
+// wedge per stone type, sized by that type's probability; class 0 (no one's) is left undrawn.
 // showNodes: if true, every node (regardless of board shape, unlike the rect-only star points
 // below) gets the same small dot a star point does.
 // dim: if true, grid lines, stones, and the territory overlay are all wrapped in a
@@ -403,6 +454,7 @@ function drawBoardFull(
     legalMoves: (Set<number> | null)[][] | null,
     colorGen: ColorGen,
     territoryOwner: number[] | null = null,
+    ownershipEstimate: number[][] | null = null,
     showNodes = false,
     dim = false,
     viewport: Viewport = defaultViewport(view.emb.embDim),
@@ -474,7 +526,7 @@ function drawBoardFull(
         });
     }
 
-    // per-node markers ("snode" command, Renderer.showNodes) - a small dot at every node,
+    // per-node markers ("tnode" command, Renderer.showNodes) - a small dot at every node,
     // regardless of board shape (unlike the rect-only star points above) - reuses the exact same
     // 'starPoint' draw shape, since that's already exactly this: a small COLOR_GRID-filled circle.
     if (showNodes) {
@@ -508,6 +560,28 @@ function drawBoardFull(
             items.push({
                 kind: 'stone', depth,
                 args: [screenX(x * scale), screenY(y * scale), stone_r * scale, COLOR_ILLEGAL, null, alpha],
+            });
+        }
+    }
+
+    // territory-estimate pies - at a stone's depth, pushed after the stones so the stable sort
+    // below draws each over its own node's stone.
+    if (ownershipEstimate !== null) {
+        for (let i = 0; i < N; i++) {
+            const [x, y, z] = pos[i];
+            const depth = z + 0.1 * STONE_RADIUS_FACTOR;
+            const scale = scaleOf(z);
+            if (scale === null) continue;
+            const slices: [number, string][] = [];
+            for (let s = 1; s < ownershipEstimate[i].length; s++)
+                if (ownershipEstimate[i][s] > 1e-3) slices.push([ownershipEstimate[i][s], colorGen.getTuned(s)]);
+            if (slices.length === 0) continue;
+            items.push({
+                kind: 'pie', depth,
+                args: [
+                    screenX(x * scale), screenY(y * scale), stone_r * ESTIMATE_PIE_RADIUS_RATIO * scale,
+                    slices, alphaOf(depth),
+                ],
             });
         }
     }
@@ -641,6 +715,8 @@ export class Renderer {
     selfPlay   = false;
     autoForced = false;
     showTerritory = false;
+    // Territory-estimate pie charts on plies with AIData ('tte').
+    showTerritoryEstimate = false;
     showIllegalMoves = false;
     showNodes = false;
     colorTheme = 'default';
@@ -1494,11 +1570,13 @@ export class Renderer {
         if (this.selectingStone) bg.setAttribute('opacity', '0.5');
         this.mainSvg.appendChild(bg);
 
+        const aidata = v.history[this._active.displayPlyNum].aidata;
         drawBoardFull(this.mainSvg, v, this._active.bs.adj, v.situations[this._active.displayPlyNum].board,
                       this._active.config, size, size,
                       this.showIllegalMoves ? v.history[this._active.displayPlyNum].legalMoves.captures : null,
                       this.colorGen,
                       this.showTerritory ? v.history[this._active.displayPlyNum].score.territoryOwner : null,
+                      this.showTerritoryEstimate && aidata ? estimatedPointOwnership(aidata) : null,
                       this.showNodes,
                       this.selectingStone, this._active.viewport, () => this.nextGradientId++);
         if (this.selectingStone) {
@@ -1629,7 +1707,7 @@ export class Renderer {
                 svg.appendChild(bg);
                 drawBoardFull(
                     svg, v, this._active.bs.adj, he.board, this._active.config, size, size, null,
-                    this.colorGen, null, false, false, this._active.viewport, () => this.nextGradientId++,
+                    this.colorGen, null, null, false, false, this._active.viewport, () => this.nextGradientId++,
                 );
             });
         }
@@ -1657,10 +1735,11 @@ export class Renderer {
             ${row('fw &lt;n&gt;','Step display forward n plies')}
             ${row('bw &lt;n&gt;','Step display backward n plies')}
             ${row('h &lt;n&gt;', 'Show n entries in the history panel')}
-            ${row('stt',         'Toggle territory display in the main board area')}
-            ${row('simv',        'Toggle illegal move markers on the main board')}
+            ${row('ttt',         'Toggle territory display in the main board area')}
+            ${row('tte',         'Toggle the engine\'s territory-estimate pie charts on the main board')}
+            ${row('timv',        'Toggle illegal move markers on the main board')}
             ${row('tlv',         'Toggle lock view: lock/unlock camera rotation on the main board')}
-            ${row('snode',       'Toggle node markers: draw a small dot at every node on the main board')}
+            ${row('tnode',       'Toggle node markers: draw a small dot at every node on the main board')}
             ${row('ctheme <name>', 'Switch color theme (known: wooden, default)')}
             ${row('rsv',
                 'Reset view: reset the main board camera to its default orientation and focus (0 0 0)')}
@@ -2762,6 +2841,7 @@ export class Renderer {
             <div><b>Self play:</b> ${this.selfPlay}</div>
             <div><b>Auto forced:</b> ${this.autoForced}</div>
             <div><b>Show Territory:</b> ${this.showTerritory}</div>
+            <div><b>Show Territory Estimate:</b> ${this.showTerritoryEstimate}</div>
             <div><b>Show Illegal Moves:</b> ${this.showIllegalMoves}</div>
             <div><b>Evaluation:</b> ${evalStr}</div>
             <div><b>Viewport:</b> <button id="status-configure-viewport-btn" class="status-login-btn">Configure</button></div>
@@ -3393,10 +3473,11 @@ export class Renderer {
         else if (cmd === 'fpo')  this.newCfg.forcedPassOnly = !this.newCfg.forcedPassOnly;
         else if (cmd === 'ascd') this.newCfg.allowSuicide = !this.newCfg.allowSuicide;
         else if (cmd === 'af')   this.autoForced = !this.autoForced;
-        else if (cmd === 'stt')  this.showTerritory = !this.showTerritory;
-        else if (cmd === 'simv') this.showIllegalMoves = !this.showIllegalMoves;
+        else if (cmd === 'ttt')  this.showTerritory = !this.showTerritory;
+        else if (cmd === 'tte')  this.showTerritoryEstimate = !this.showTerritoryEstimate;
+        else if (cmd === 'timv') this.showIllegalMoves = !this.showIllegalMoves;
         else if (cmd === 'tlv')  this._active.rotationLocked = !this._active.rotationLocked;
-        else if (cmd === 'snode') this.showNodes = !this.showNodes;
+        else if (cmd === 'tnode') this.showNodes = !this.showNodes;
         else if (cmd === 'ctheme') {
             if (!parts[1]) { this._setCmdOutput('Usage: ctheme <name>'); return; }
             const theme = COLOR_THEMES[parts[1]];
