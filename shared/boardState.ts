@@ -530,7 +530,7 @@ export class BoardState {
         // so captureCount - a running total, not derivable from the board -
         // is merged in from the caller, the same way playerStonePlaceCnt is.
         const score = { ...this._countScore(), captureCount };
-        this.history.push({ moveInfo, legalMoves, score, playerStonePlaceCnt });
+        this.history.push({ moveInfo, legalMoves, score, playerStonePlaceCnt, aidata: null });
         this._refreshWinners();
     }
 
@@ -894,6 +894,7 @@ export class BoardState {
             legalMoves: cloneLegalMovesData(e.legalMoves),
             score: e.score,
             playerStonePlaceCnt: e.playerStonePlaceCnt.map(row => row.slice()),
+            aidata: e.aidata,
         }));
         return c;
     }

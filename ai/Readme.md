@@ -249,11 +249,12 @@ ai\build\Release\goes_server --checkpoint-dir ai\checkpoints --port 8765
     - `session_id`: opaque string returned by a previous response; omit, `""`, or `null` for a new session
     - `num_simulations` _(optional)_: overrides the server default; must be `>= 1` (the request is rejected otherwise)
     - `temperature` _(optional)_: overrides the server default; `0` = the search's best move (its LCB-adjusted play-selection values' argmax), `>0` = sample from those values at that temperature
-  - **Response:** `{move, stone, policy, value, session_id}`
+  - **Response:** `{move, stone, policy, value, aidata, session_id}`
     - `move`: board index (0-based) or `null` for pass
     - `stone`: chosen stone color (1-indexed) or `null` for pass
     - `policy`: the search's policy over all `numStones*N+1` actions (its pruned play-selection values, normalized; stone-major flattened — see **Policy Head and Action Space**, below)
     - `value`: the search's average utility for the player to move (see **Search Utility**)
+    - `aidata`: the network's own evaluation of the searched position, in `shared/types.ts`'s `AIData` shape - its `policy`, per-node `stoneOwnership`/`territoryOwnership` distributions, per-player-pair `rank` probabilities and per-player `scoreEstimate` (expected final totals)
     - `session_id`: include in the next request for this game to reuse the cached board state
   - The server caches a live `BoardState` per `session_id`. On each request it finds the longest common prefix of the stored and incoming move lists (comparing both `pos` and `stone`) and withdraws/advances the cached state when cheaper than a full replay, then verifies the result against the `board` field. A full replay issues a new `session_id` and drops the old session. At most 64 sessions are kept, evicting the least recently used; a request whose `session_id` was evicted just takes the full-replay path.
   - Requests are handled one at a time.

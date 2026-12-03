@@ -5,7 +5,7 @@ import {
 import { GameConfig, FinishedGame, randomBoardSeed } from '@shared/gameConfig.js';
 import type {
     BoardView, OnlineStateResponse, PendingGame, ScoreRule, KoRule, TurnInfo, ReplayMove, ChatMessage,
-    BoardConfig,
+    BoardConfig, AIData,
 } from '@shared/types.js';
 import { PrescribedBoardMap, computeStarPoints } from '@shared/boardConfig.js';
 import { parseCleg, unparseCleg } from '@shared/clegParser.js';
@@ -556,8 +556,9 @@ class EngineManager {
         return true;
     }
 
-    // Fire one engine request. onMove is called with the resulting move on success;
-    // onError is called on failure. Caller chains the next fire() inside onMove.
+    // Fire one engine request. onMove is called with the resulting move, and the engine's evaluation
+    // of the position it searched, on success; onError is called on failure. Caller chains the next
+    // fire() inside onMove.
     fire(
         game_id: string,
         config: GameConfig,
@@ -566,18 +567,19 @@ class EngineManager {
         session_id: string | null,
         num_simulations: number,
         temperature: number,
-        onMove: (move: number | null, stone: number | null) => void,
+        onMove: (move: number | null, stone: number | null, aidata: AIData | null) => void,
         onError: (e: any) => void,
     ): void {
         const body = { game_id, config, board, moves, session_id, num_simulations, temperature };
-        const handle = conn.request<{ move: number | null; stone: number | null; session_id?: string }>('ai/move', { body });
+        const handle = conn.request<{ move: number | null; stone: number | null; session_id?: string; aidata?: AIData }>(
+            'ai/move', { body });
         this._handle = handle;
         handle.promise
             .then(data => {
                 this._handle = null;
                 if (data.session_id) this.sessionId = data.session_id;
                 this.remainingMoves--;
-                onMove(data.move, data.stone);
+                onMove(data.move, data.stone, data.aidata ?? null);
             })
             .catch(e => {
                 this._handle = null;
@@ -1381,8 +1383,11 @@ export class Renderer {
             this.engineManager.sessionId,
             numSims,
             temp,
-            (move, stone) => {
-                if (!this._active.bs.makeMove(move, stone ?? undefined)) {
+            (move, stone, aidata) => {
+                // The engine evaluated the position before its move.
+                const bs = this._active.bs;
+                bs.history[bs.history.length - 1].aidata = aidata;
+                if (!bs.makeMove(move, stone ?? undefined)) {
                     console.error('em: engine returned an illegal move', move, stone);
                     this.engineManager.cancel();
                 } else {

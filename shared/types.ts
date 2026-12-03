@@ -314,6 +314,28 @@ export interface Situation {
     lenTurnList: number;
 }
 
+// A model's evaluation of one ply's position: the engine network's outputs (ModelOutput,
+// ai/include/model/model_output.h) read back at the board's N nodes. Ownership classes are 0 =
+// none (empty / no one's territory) and s = stone type s (1..numStones), the same 0-sentinel
+// convention as `board` and ScoreData.territoryOwner.
+export interface AIData {
+    // The network's policy over actions, length numStones*N+1, stone-major: action
+    // (stone-1)*N + pos, then pass last.
+    policy: number[];
+    // Per node (length N), a distribution over classes 0..numStones: the node's final occupant.
+    stoneOwnership: number[][];
+    // Per node (length N), a distribution over classes 0..numStones: whose territory the node
+    // ends as.
+    territoryOwnership: number[][];
+    // Per player pair (p, q), p < q, in the order (1,2), (1,3), ..., (1,P), (2,3), ..., (P-1,P)
+    // (ai/include/model/rank_pairs.h): the probabilities [p ahead, tied, q ahead] of the final totals.
+    rank: number[][];
+    // Expected final totals, indexed [player-1]: the ownership estimates' expected points under
+    // scoreRule, credited through stoneToPlayerMap, plus komi and, under 'territory', captures so
+    // far (estimate_player_totals(), ai/include/model/evaluator.h).
+    scoreEstimate: number[];
+}
+
 // The rest of a ply's per-ply record - not needed by the ko-rule AVL tree, so kept separate
 // from Situation (see BoardState.history/situations).
 export interface HistoryEntry {
@@ -326,6 +348,8 @@ export interface HistoryEntry {
     // [stone-1][player-1] (same indexing as GameConfig.playerStonePlaceLimit,
     // for direct cell-by-cell comparison) - see BoardState.makeMove.
     playerStonePlaceCnt: number[][];
+    // A model's evaluation of this ply's position, or null if none has been made.
+    aidata: AIData | null;
 }
 
 // 'local': a slot in a local (non-online) game - never sent to the server.
