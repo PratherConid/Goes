@@ -11,11 +11,23 @@ struct GameInput;  // features.h
 // own board's nodes.
 struct ModelOutput {
     torch::Tensor policy;     // (B, numStones*S+1) softmax over legal actions
-    torch::Tensor ownership;  // (B, 2, S, numStones+1) stone/territory ownership estimates
-                              // (meaningless at slots no node occupies)
+    torch::Tensor ownership;  // (B, S, 2*numStones+1) softmax over each location's final owner
+                              // class (ownership_class()) - meaningless at slots no node occupies
     torch::Tensor rank;       // (B, num_rank_pairs, 3) pairwise outcome probabilities (RankHead,
                               // heads.h)
 };
+
+// A location's final owner class, as ModelOutput::ownership indexes it: s (1..num_stones) when
+// stone type s occupies it, num_stones + t when it's empty and stone type t's territory, else 0
+// (empty and no one's). `stone`/`territory` are BoardState::board's and ScoreData::territory_owner's
+// values there (0 = none).
+inline int ownership_class(int stone, int territory, int num_stones) {
+    return stone > 0 ? stone : territory > 0 ? num_stones + territory : 0;
+}
+
+inline torch::Tensor ownership_class(const torch::Tensor& stone, const torch::Tensor& territory, int num_stones) {
+    return torch::where(stone > 0, stone, torch::where(territory > 0, territory + num_stones, torch::zeros_like(stone)));
+}
 
 // One position's network input, on the CPU, in the model's slot space (slot_input(), features.h),
 // so rows from different boards batch together. Built by the thread that wants the position

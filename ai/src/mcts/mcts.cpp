@@ -264,13 +264,13 @@ std::vector<NNRow> output_rows(const ModelOutput& out, const std::vector<const M
     int64_t B = static_cast<int64_t>(states.size());
 
     // Slots no node occupies own nothing.
-    auto ownership = out.ownership * stack_valid(inputs).to(out.ownership.device()).view({B, 1, -1, 1});
+    auto ownership = out.ownership * stack_valid(inputs).to(out.ownership.device()).view({B, -1, 1});
     auto totals = estimate_player_totals(ownership, captures, s0.score_rule, s0.stone_to_player_map, P, s0.komi)
                       .to(torch::kCPU).contiguous();
     auto rank = out.rank.to(torch::kCPU).contiguous().view({B, -1});
     auto policy = out.policy.to(torch::kCPU).contiguous();
-    auto own = out.ownership.to(torch::kCPU).contiguous();  // (B, 2, S, C)
-    int64_t S = own.size(2), C = own.size(3);
+    auto own = out.ownership.to(torch::kCPU).contiguous();  // (B, S, C)
+    int64_t S = own.size(1), C = own.size(2);
     const float* own_p = own.data_ptr<float>();
     auto to_vec = [](const torch::Tensor& t) {
         const float* p = t.data_ptr<float>();
@@ -284,12 +284,11 @@ std::vector<NNRow> output_rows(const ModelOutput& out, const std::vector<const M
         const int64_t* slot_p = slot.data_ptr<int64_t>();
         int64_t N = slot.numel();
         std::vector<float>& row_own = rows[j].ownership;
-        row_own.reserve(2 * N * C);
-        for (int64_t h = 0; h < 2; h++)
-            for (int64_t i = 0; i < N; i++) {
-                const float* src = own_p + ((j * 2 + h) * S + slot_p[i]) * C;
-                row_own.insert(row_own.end(), src, src + C);
-            }
+        row_own.reserve(N * C);
+        for (int64_t i = 0; i < N; i++) {
+            const float* src = own_p + (j * S + slot_p[i]) * C;
+            row_own.insert(row_own.end(), src, src + C);
+        }
     }
     return rows;
 }
@@ -330,15 +329,11 @@ static void evaluate_node(MCTSNode& n, const NNRow& row, std::vector<float>& cen
 }
 
 // Adds a game-over position's exact ownership to `sum` (NNRow::ownership's layout): one-hot at each
-// node's occupant and territory owner, the ownership heads' targets (build_game_record(),
-// training/self_play.h).
+// node's owner class, the ownership head's target (compute_losses(), train.cpp).
 static void add_exact_ownership(const BoardState& s, std::vector<double>& sum) {
-    int N = s.N, C = s.num_stones + 1;
+    int C = 2 * s.num_stones + 1;
     const std::vector<int>& territory = s.score().territory_owner;
-    for (int i = 0; i < N; i++) {
-        sum[i * C + s.board[i]] += 1.0;
-        sum[(N + i) * C + territory[i]] += 1.0;
-    }
+    for (int i = 0; i < s.N; i++) sum[i * C + ownership_class(s.board[i], territory[i], s.num_stones)] += 1.0;
 }
 
 SearchResult MCTS::search(const BoardState& state, const RootSettings& settings, const NNQuery& nn) {

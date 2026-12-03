@@ -37,17 +37,16 @@ struct RankHeadImpl : torch::nn::Module {
 TORCH_MODULE(RankHead);
 
 // The heads every architecture puts on its trunk's final per-slot hidden states. register_on()
-// registers them on the architecture's own module, as "stone_head", "territory_head",
-// "policy_head" and "rank_head", not under a submodule of their own.
-//   stone_head/territory_head: Linear -> ReLU -> Linear, softmaxed at each slot over "which stone
-//       type occupies/holds territory at this location at game end" (channel 0 = none) -
-//       stone-type indexed to match ScoreData/BoardState::board; player-level aggregation (via
-//       stone_to_player_map) happens downstream, e.g. in estimate_player_totals() (evaluator.h)
+// registers them on the architecture's own module, as "ownership_head", "policy_head" and
+// "rank_head", not under a submodule of their own.
+//   ownership_head: Linear -> ReLU -> Linear, softmaxed at each slot over the location's final
+//       owner class (ownership_class(), model_output.h) - stone-type indexed to match
+//       ScoreData/BoardState::board; player-level aggregation (via stone_to_player_map) happens
+//       downstream, e.g. in estimate_player_totals() (evaluator.h)
 //   policy_head: PolicyHead, softmaxed over legal_mask's legal actions
 //   rank_head: RankHead
 struct OutputHeads {
-    torch::nn::Sequential stone_head{nullptr};
-    torch::nn::Sequential territory_head{nullptr};
+    torch::nn::Sequential ownership_head{nullptr};
     PolicyHead policy_head{nullptr};
     RankHead rank_head{nullptr};
 

@@ -12,8 +12,8 @@ struct NNRow {
     std::vector<float> policy;     // num_stones*N+1 action probabilities
     std::vector<float> totals;     // num_players expected final totals (estimate_player_totals())
     std::vector<float> rank;       // num_rank_pairs*3 pair-outcome probabilities
-    std::vector<float> ownership;  // 2*N*(num_stones+1), [head][node][class] - the stone (head 0)
-                                   // and territory (head 1) ownership distributions
+    std::vector<float> ownership;  // N*(2*num_stones+1), [node][class] - each node's owner-class
+                                   // distribution (ModelOutput::ownership)
 };
 
 // Evaluates one position, blocking until its outputs are ready - a direct network call, or a

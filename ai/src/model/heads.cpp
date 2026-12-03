@@ -36,25 +36,18 @@ torch::Tensor RankHeadImpl::forward(const torch::Tensor& h) {
     return torch::softmax(logits, -1);
 }
 
-static torch::nn::Sequential ownership_head(int hidden_dim, int num_stones) {
-    return torch::nn::Sequential(
+void OutputHeads::register_on(torch::nn::Module& owner, int hidden_dim, int num_stones, int num_players) {
+    ownership_head = owner.register_module("ownership_head", torch::nn::Sequential(
         torch::nn::Linear(hidden_dim, hidden_dim),
         torch::nn::ReLU(),
-        torch::nn::Linear(hidden_dim, num_stones + 1));
-}
-
-void OutputHeads::register_on(torch::nn::Module& owner, int hidden_dim, int num_stones, int num_players) {
-    stone_head     = owner.register_module("stone_head", ownership_head(hidden_dim, num_stones));
-    territory_head = owner.register_module("territory_head", ownership_head(hidden_dim, num_stones));
+        torch::nn::Linear(hidden_dim, 2 * num_stones + 1)));
     policy_head    = owner.register_module("policy_head", PolicyHead(hidden_dim, num_stones));
     rank_head      = owner.register_module("rank_head", RankHead(hidden_dim, num_rank_pairs(num_players)));
 }
 
 ModelOutput OutputHeads::forward(const torch::Tensor& h, const torch::Tensor& legal_mask) {
-    auto stone_est     = torch::softmax(stone_head->forward(h), -1);      // (B, S, num_stones+1)
-    auto territory_est = torch::softmax(territory_head->forward(h), -1);  // (B, S, num_stones+1)
-    auto ownership     = torch::stack({stone_est, territory_est}, 1);     // (B, 2, S, num_stones+1)
-    auto rank          = rank_head->forward(h);                           // (B, num_rank_pairs, 3)
+    auto ownership = torch::softmax(ownership_head->forward(h), -1);  // (B, S, 2*num_stones+1)
+    auto rank      = rank_head->forward(h);                           // (B, num_rank_pairs, 3)
 
     auto logits = policy_head->forward(h);                                // (B, num_stones*S+1)
     logits = logits.masked_fill(legal_mask.logical_not(), -std::numeric_limits<float>::infinity());

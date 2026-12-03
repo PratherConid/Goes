@@ -397,18 +397,15 @@ static SearchResult search_move(AnyModel& model, const SessionState& sess, const
 // shared/types.ts's AIData for `result`, searched from `state`: its root network policy, root
 // child visits and search averages, the ownership split per node and the rank per pair.
 static json search_aidata(const SearchResult& result, const BoardState& state) {
-    int N = state.N, C = state.num_stones + 1;
-    auto head = [&](int h) {
-        std::vector<std::vector<float>> per_node(N);
-        for (int i = 0; i < N; i++)
-            per_node[i].assign(result.ownership.begin() + (h * N + i) * C, result.ownership.begin() + (h * N + i + 1) * C);
-        return per_node;
-    };
+    int N = state.N, C = 2 * state.num_stones + 1;
+    std::vector<std::vector<float>> ownership(N);
+    for (int i = 0; i < N; i++)
+        ownership[i].assign(result.ownership.begin() + i * C, result.ownership.begin() + (i + 1) * C);
     std::vector<std::vector<float>> rank(num_rank_pairs(state.num_players));
     for (size_t k = 0; k < rank.size(); k++)
         rank[k].assign(result.pair_probs.begin() + 3 * k, result.pair_probs.begin() + 3 * (k + 1));
-    return {{"policy", result.nn_policy}, {"visits", result.child_visits}, {"stoneOwnership", head(0)},
-            {"territoryOwnership", head(1)}, {"rank", rank}, {"scoreEstimate", result.totals}};
+    return {{"policy", result.nn_policy}, {"visits", result.child_visits}, {"ownership", ownership},
+            {"rank", rank}, {"scoreEstimate", result.totals}};
 }
 
 // The /move response (see the header comment) for `result`, searched from `state` on an N-node board.

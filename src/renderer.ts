@@ -220,17 +220,13 @@ function isAIData(s: AIDataState): s is AIData {
     return s !== null && typeof s === 'object';
 }
 
-// Per node, a distribution over classes 0..numStones: the stone type s that ends up owning it,
-// by occupying it or holding it as territory - disjoint outcomes, so it's
-// stoneOwnership[s] + territoryOwnership[s] - with class 0 the rest (empty and no one's). The two
-// are separate heads' estimates, so where they sum past 1 they're scaled down to 1.
+// Per node, a distribution over classes 0..numStones: the stone type s that ends up owning it, by
+// occupying it or holding it as territory (AIData.ownership's classes s and numStones + s), with
+// class 0 empty and no one's.
 function estimatedPointOwnership(aidata: AIData): number[][] {
-    return aidata.stoneOwnership.map((stoneRow, i) => {
-        const owned = stoneRow.map((p, s) => (s === 0 ? 0 : p + aidata.territoryOwnership[i][s]));
-        const total = owned.reduce((a, b) => a + b, 0);
-        if (total > 1) return owned.map(p => p / total);
-        owned[0] = 1 - total;
-        return owned;
+    return aidata.ownership.map(row => {
+        const numStones = (row.length - 1) / 2;
+        return row.slice(0, numStones + 1).map((p, s) => (s === 0 ? p : p + row[numStones + s]));
     });
 }
 

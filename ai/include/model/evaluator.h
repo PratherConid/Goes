@@ -23,28 +23,28 @@ struct Evaluator {
     std::function<ModelOutput(const std::vector<const ModelInput*>&)> run;
 };
 
-// Combines the model's stone/territory ownership estimates into expected
-// per-stone-type point totals under `rule` ("stone" | "territoryonly" |
-// "area" | "territory"), mirroring BoardState::compute_points() - summed over
-// every location (a model's slot-space estimate must be zeroed at slots no node occupies first). "territory" matches "territoryonly" here (captures are
-// player- not stone-indexed - see estimate_player_totals(), which folds
-// them in separately). `ownership` may be the model's own (B,2,S,num_stones+1)
-// softmax output, or a one-hot-encoded ground-truth tensor of the same shape
-// (see train.cpp's compute_losses(), whose point loss uses this for both the
-// predicted and actual point totals).
+// Combines the model's ownership estimate into expected per-stone-type point totals under `rule`
+// ("stone" | "territoryonly" | "area" | "territory"), mirroring BoardState::compute_points() -
+// summed over every location (a model's slot-space estimate must be zeroed at slots no node
+// occupies first). "territory" matches "territoryonly" here (captures are player- not
+// stone-indexed - see estimate_player_totals(), which folds them in separately). `ownership` may
+// be the model's own (B, S, 2*num_stones+1) softmax output (ModelOutput::ownership), or a one-hot
+// ground-truth tensor of the same shape (see train.cpp's compute_losses(), whose point loss uses
+// this for both the predicted and actual point totals).
 inline torch::Tensor estimate_stone_points(const torch::Tensor& ownership, const std::string& rule) {
-    auto stone_est     = ownership.select(1, 0);  // (B, 2, S, num_stones+1) -> (B, S, num_stones+1)
-    auto territory_est = ownership.select(1, 1);  // (B, S, num_stones+1)
+    int64_t num_stones = (ownership.size(-1) - 1) / 2;
+    auto stone_est     = ownership.slice(-1, 1, num_stones + 1);  // (B, S, num_stones) - occupied by s
+    auto territory_est = ownership.slice(-1, num_stones + 1);     // (B, S, num_stones) - s's territory
     torch::Tensor points_est = (rule == "stone")                                  ? stone_est
                               : (rule == "territoryonly" || rule == "territory")  ? territory_est
                               :                                                     stone_est + territory_est;  // "area"
 
     // Expected per-stone-type points: sum over locations of that stone type's channel.
-    return points_est.slice(-1, 1).sum(1); // (B, num_stones)
+    return points_est.sum(1); // (B, num_stones)
 }
 
 // The model's expected final per-player totals for a batch of non-terminal states: the ownership
-// heads' expected per-stone-type points (estimate_stone_points()), credited to players through
+// head's expected per-stone-type points (estimate_stone_points()), credited to players through
 // stone_to_player_map, plus komi and, under "territory", each state's captures so far - the same
 // quantities compute_player_totals() (board_state.h) sums exactly at a terminal state. A stone
 // mapping to several players credits each of them its full total. A player no stone credits gets
@@ -89,8 +89,8 @@ inline torch::Tensor estimate_player_totals(
 
 // Stand-in for a network before any has been trained - the analog of KataGo's "random" net, which
 // self-play uses until enough data exists to train the first model. Costs no forward pass: the
-// policy is uniform over each state's legal actions, every node's ownership is uniform over
-// empty/each stone type, and every player pair's outcome is uniform. prepare() builds only the legal
+// policy is uniform over each state's legal actions, every node's ownership is uniform over its
+// owner classes, and every player pair's outcome is uniform. prepare() builds only the legal
 // mask, in its game's slot space as a model's does, so states from different boards batch together.
 // Outputs are on the CPU.
 inline Evaluator make_uniform_evaluator(int num_stones, int num_players) {
@@ -102,7 +102,7 @@ inline Evaluator make_uniform_evaluator(int num_stones, int num_players) {
             auto legal = stack_inputs(inputs, &ModelInput::legal_mask).to(torch::kFloat32);  // (B, ns*S+1)
             auto policy = legal / legal.sum(-1, true).clamp_min(1.0f);
             int64_t B = legal.size(0), S = inputs[0]->game->slots.valid.size(0);
-            auto ownership = torch::full({B, 2, S, (int64_t)num_stones + 1}, 1.0f / static_cast<float>(num_stones + 1));
+            auto ownership = torch::full({B, S, 2 * (int64_t)num_stones + 1}, 1.0f / static_cast<float>(2 * num_stones + 1));
             auto rank = torch::full({B, (int64_t)num_rank_pairs(num_players), 3}, 1.0f / 3.0f);
             return ModelOutput{policy, ownership, rank};
         }};

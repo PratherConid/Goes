@@ -317,9 +317,7 @@ export interface Situation {
 // A model's search of one ply's position (MCTS::search()'s SearchResult, ai/include/mcts/mcts.h),
 // read back at the board's N nodes. Fields other than policy and visits are search averages: the
 // mean over every root visit's leaf evaluation (the network's, or a game-over leaf's exact one).
-// Ownership classes are 0 = none (empty / no one's territory) and s = stone type s
-// (1..numStones), the same 0-sentinel convention as `board` and ScoreData.territoryOwner. Action
-// vectors have length numStones*N+1, stone-major: action (stone-1)*N + pos, then pass last.
+// Action vectors have length numStones*N+1, stone-major: action (stone-1)*N + pos, then pass last.
 export interface AIData {
     // The search's chosen move - goes_server's /move response's top-level move/stone.
     move: ReplayMove;
@@ -328,11 +326,10 @@ export interface AIData {
     // Per action, the visits the search gave the move's subtree (integers, 0 = unvisited or
     // illegal); normalized, the searched policy.
     visits: number[];
-    // Per node (length N), a distribution over classes 0..numStones: the node's final occupant.
-    stoneOwnership: number[][];
-    // Per node (length N), a distribution over classes 0..numStones: whose territory the node
-    // ends as.
-    territoryOwnership: number[][];
+    // Per node (length N), a distribution over its final owner class (ownership_class(),
+    // ai/include/model/model_output.h): s (1..numStones) = occupied by stone type s,
+    // numStones + s = empty and stone type s's territory, 0 = empty and no one's.
+    ownership: number[][];
     // Per player pair (p, q), p < q, in the order (1,2), (1,3), ..., (1,P), (2,3), ..., (P-1,P)
     // (ai/include/model/rank_pairs.h): the probabilities [p ahead, tied, q ahead] of the final totals.
     rank: number[][];

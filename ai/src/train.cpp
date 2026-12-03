@@ -507,7 +507,7 @@ static void save_train_state(const fs::path& dir, const TrainState& st) {
 // ── Training ──────────────────────────────────────────────────────────────────
 
 struct Losses {
-    torch::Tensor total, policy, stone, territory, point, rank;
+    torch::Tensor total, policy, ownership, point, rank;
 };
 
 static Losses compute_losses(const ModelOutput& out, const Batch& b, const std::string& score_rule,
@@ -522,21 +522,17 @@ static Losses compute_losses(const ModelOutput& out, const Batch& b, const std::
     auto log_policy = torch::log(out.policy.clamp_min(1e-8f));
     auto policy_loss = (-(b.policy_target * log_policy).sum(-1) / torch::log(n * num_stones + 1)).mean();
 
-    // Ownership: per-location squared error of the stone/territory distributions (channel 0 =
-    // none), summed over channels and averaged over locations and batch.
-    auto stone_est = out.ownership.select(1, 0);
-    auto territory_est = out.ownership.select(1, 1);
-    auto actual_stone = torch::one_hot(b.stone_owner, num_stones + 1).to(torch::kFloat32);
-    auto actual_territory = torch::one_hot(b.territory_owner, num_stones + 1).to(torch::kFloat32);
+    // Ownership: per-location squared error of the owner-class distribution (ownership_class(),
+    // model_output.h), summed over classes and averaged over locations and batch.
+    auto actual_ownership = torch::one_hot(ownership_class(b.stone_owner, b.territory_owner, num_stones),
+                                           2 * num_stones + 1).to(torch::kFloat32);
     auto location_mean = [&](const torch::Tensor& per_slot) { return ((per_slot * valid).sum(1) / n).mean(); };
-    auto stone_loss = location_mean((stone_est - actual_stone).pow(2).sum(-1));
-    auto territory_loss = location_mean((territory_est - actual_territory).pow(2).sum(-1));
+    auto ownership_loss = location_mean((out.ownership - actual_ownership).pow(2).sum(-1));
 
     // Points: expected vs actual per-stone-type totals under the scoring rule, scaled by
-    // num_stones/N so they don't dwarf the per-location terms. (The actual ownership is "none" at
+    // num_stones/N so they don't dwarf the per-location term. (The actual ownership is "none" at
     // slots no node occupies, so it scores nothing there.)
-    auto actual_ownership = torch::stack({actual_stone, actual_territory}, 1);
-    auto predicted_ownership = out.ownership * valid.view({valid.size(0), 1, -1, 1});
+    auto predicted_ownership = out.ownership * valid.view({valid.size(0), -1, 1});
     auto point_diff = (estimate_stone_points(predicted_ownership, score_rule)
                        - estimate_stone_points(actual_ownership, score_rule)) / n.unsqueeze(1) * num_stones;
     auto point_loss = point_diff.pow(2).sum(-1).mean();
@@ -545,8 +541,8 @@ static Losses compute_losses(const ModelOutput& out, const Batch& b, const std::
     // 1/log 3 so a uniform guess against a one-hot target scores 1.
     auto rank_loss = -(b.rank_target * torch::log(out.rank.clamp_min(1e-8f))).sum(-1).mean() / std::log(3.0f);
 
-    auto total = policy_loss + stone_loss + territory_loss + point_loss + rank_loss;
-    return {total, policy_loss, stone_loss, territory_loss, point_loss, rank_loss};
+    auto total = policy_loss + ownership_loss + point_loss + rank_loss;
+    return {total, policy_loss, ownership_loss, point_loss, rank_loss};
 }
 
 // The training side of a run: the settings every training step reads, and the state that persists
@@ -597,7 +593,7 @@ static int train_on_bucket(Trainer& t, int64_t window, int iter) {
     TrainState& st = t.st;
     auto t0 = Clock::now();
     std::visit([](auto& m) { m->train(); }, t.model);
-    double sums[6] = {0, 0, 0, 0, 0, 0};
+    double sums[5] = {0, 0, 0, 0, 0};
     int steps = 0;
     int64_t samples = 0;
     while (st.bucket >= args.batch_size && samples + args.batch_size <= args.max_train_samples_per_iteration) {
@@ -645,16 +641,16 @@ static int train_on_bucket(Trainer& t, int64_t window, int iter) {
                 snapshot_average(t);
             }
         }
-        torch::Tensor parts[6] = {losses.total, losses.policy, losses.stone, losses.territory, losses.point, losses.rank};
-        for (int k = 0; k < 6; k++) sums[k] += parts[k].item<double>();
+        torch::Tensor parts[5] = {losses.total, losses.policy, losses.ownership, losses.point, losses.rank};
+        for (int k = 0; k < 5; k++) sums[k] += parts[k].item<double>();
     }
     if (steps > 0 && args.verbosity >= 1) {
         auto avg = [&](int k) { return sums[k] / steps; };
         std::cout << "[iter " << std::setw(4) << iter << "] train: " << samples << " samples ("
                   << st.global_samples << " total), window=" << window
                   << std::fixed << std::setprecision(4)
-                  << "  loss=" << avg(0) << "  policy=" << avg(1) << "  stone=" << avg(2)
-                  << "  territory=" << avg(3) << "  point=" << avg(4) << "  rank=" << avg(5)
+                  << "  loss=" << avg(0) << "  policy=" << avg(1) << "  ownership=" << avg(2)
+                  << "  point=" << avg(3) << "  rank=" << avg(4)
                   << std::setprecision(1) << "  time=" << std::chrono::duration<double>(Clock::now() - t0).count() << "s"
                   << std::defaultfloat << std::endl;
     }
