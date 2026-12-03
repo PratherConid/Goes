@@ -37,8 +37,12 @@ struct PairEval {
     std::vector<float> diff;   // num_rank_pairs
 };
 
+// A finished game's exact totals, indexed [player-1]: compute_player_totals() (a player no stone
+// credits has komi alone).
+std::vector<float> exact_player_totals(const BoardState& final_state);
+
 // A finished game's exact PairEval: one-hot outcomes and exact differences of
-// compute_player_totals() (a player no stone credits is ranked on komi alone).
+// exact_player_totals().
 PairEval exact_pair_eval(const BoardState& final_state);
 
 // KataGo's recentScoreCenter, per pair: the expected difference pulled toward 0 by

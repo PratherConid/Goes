@@ -5,18 +5,23 @@
 
 static constexpr float kTwoOverPi = 0.63661977236758134f;
 
-PairEval exact_pair_eval(const BoardState& s) {
+std::vector<float> exact_player_totals(const BoardState& s) {
     auto totals = compute_player_totals(BoardState::compute_points(s.score_rule, s.score()),
                                         s.stone_to_player_map, s.komi, s.score_rule, s.capture_count());
-    auto total_of = [&](int p) {
+    std::vector<float> t(s.num_players);
+    for (int p = 1; p <= s.num_players; p++) {
         auto it = totals.find(p);
-        if (it != totals.end()) return it->second;
-        return p <= (int)s.komi.size() ? s.komi[p - 1] : 0.0f;
-    };
+        t[p - 1] = it != totals.end() ? it->second : p <= (int)s.komi.size() ? s.komi[p - 1] : 0.0f;
+    }
+    return t;
+}
+
+PairEval exact_pair_eval(const BoardState& s) {
+    auto totals = exact_player_totals(s);
     auto pairs = rank_pairs(s.num_players);
     PairEval e{std::vector<float>(pairs.size() * 3, 0.0f), std::vector<float>(pairs.size(), 0.0f)};
     for (size_t k = 0; k < pairs.size(); k++) {
-        float d = total_of(pairs[k].first) - total_of(pairs[k].second);
+        float d = totals[pairs[k].first - 1] - totals[pairs[k].second - 1];
         e.diff[k] = d;
         e.probs[k * 3 + (d > 0 ? FIRST_AHEAD : d < 0 ? SECOND_AHEAD : TIED)] = 1.0f;
     }

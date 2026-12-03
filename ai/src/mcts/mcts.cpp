@@ -34,9 +34,11 @@ float interpolate_early(float halflife, float early, float late, int ply, int N)
 
 // ── Nodes ─────────────────────────────────────────────────────────────────────
 
-// A position's own evaluation: the network's (or, for a terminal position, the exact) pair
-// evaluation and the per-player utility/win term it implies under its root's score centres.
+// A position's own evaluation: the network's (or, for a terminal position, the exact) per-player
+// totals and pair evaluation, and the per-player utility/win term it implies under its root's
+// score centres.
 struct LeafEval {
+    std::vector<float> totals;
     PairEval pair;
     std::vector<float> utility, win;
 };
@@ -51,12 +53,13 @@ struct MCTSNode {
     LeafEval own;
     // Sums over every visit of this node's subtree, its own evaluation counted as the first.
     int visits = 0;
-    std::vector<double> utility_sum, utility_sq_sum, win_sum, pair_sum, diff_sum;
+    std::vector<double> totals_sum, utility_sum, utility_sq_sum, win_sum, pair_sum, diff_sum;
 
     explicit MCTSNode(BoardState s) : state(std::move(s)) {}
 
     void add(const LeafEval& v) {
         if (utility_sum.empty()) {
+            totals_sum.assign(v.totals.size(), 0.0);
             utility_sum.assign(v.utility.size(), 0.0);
             utility_sq_sum.assign(v.utility.size(), 0.0);
             win_sum.assign(v.win.size(), 0.0);
@@ -65,6 +68,7 @@ struct MCTSNode {
         }
         visits++;
         for (size_t p = 0; p < v.utility.size(); p++) {
+            totals_sum[p] += v.totals[p];
             utility_sum[p] += v.utility[p];
             utility_sq_sum[p] += static_cast<double>(v.utility[p]) * v.utility[p];
             win_sum[p] += v.win[p];
@@ -315,6 +319,7 @@ static void evaluate_node(MCTSNode& n, const NNRow& row, std::vector<float>& cen
     for (float& p : n.prior) p = sum > 0 ? static_cast<float>(p / sum) : 1.0f / n.prior.size();
 
     auto pairs = rank_pairs(P);
+    n.own.totals = row.totals;
     n.own.pair.probs = row.rank;
     n.own.pair.diff.resize(num_pairs);
     for (int k = 0; k < num_pairs; k++)
@@ -380,6 +385,7 @@ SearchResult MCTS::search(const BoardState& state, const RootSettings& settings,
                 if (child->state.game_over()) {
                     child->terminal = true;
                     child->evaluated = true;
+                    child->own.totals = exact_player_totals(child->state);
                     child->own.pair = exact_pair_eval(child->state);
                     pair_eval_to_utility(child->own.pair, centers, child->state.num_players, N, params_.utility,
                                          child->own.utility, child->own.win);
@@ -435,7 +441,7 @@ SearchResult MCTS::search(const BoardState& state, const RootSettings& settings,
     res.utility = mean(root->utility_sum);
     res.win = mean(root->win_sum);
     res.pair_probs = mean(root->pair_sum);
-    res.pair_diff = mean(root->diff_sum);
+    res.totals = mean(root->totals_sum);
     res.ownership = mean(ownership_sum);
     res.nn_pair_probs = root->own.pair.probs;
     res.nn_policy = std::move(root_row.policy);

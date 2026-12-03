@@ -80,8 +80,7 @@ struct SearchResult {
     std::vector<float> utility;        // per player, search average
     std::vector<float> win;            // per player, search average of the win term
     std::vector<float> pair_probs;     // num_rank_pairs*3, search average
-    std::vector<float> pair_diff;      // num_rank_pairs, search average of each pair's expected
-                                       // first-minus-second final total
+    std::vector<float> totals;         // per player, search average of the expected final totals
     std::vector<float> ownership;      // NNRow::ownership's layout, search average (a terminal leaf
                                        // counted at its exact ownership)
     std::vector<float> nn_pair_probs;  // num_rank_pairs*3, the root's own network evaluation

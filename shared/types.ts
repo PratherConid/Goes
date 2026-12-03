@@ -334,10 +334,9 @@ export interface AIData {
     // Per player pair (p, q), p < q, in the order (1,2), (1,3), ..., (1,P), (2,3), ..., (P-1,P)
     // (ai/include/model/rank_pairs.h): the probabilities [p ahead, tied, q ahead] of the final totals.
     rank: number[][];
-    // Per player pair, in rank's order: the expected final total of p minus that of q. A network
-    // leaf's totals are its ownership's expected points under scoreRule, credited through
-    // stoneToPlayerMap, plus komi and, under 'territory', captures so far
-    // (estimate_player_totals(), ai/include/model/evaluator.h).
+    // Expected final totals, indexed [player-1]. A network leaf's totals are its ownership's
+    // expected points under scoreRule, credited through stoneToPlayerMap, plus komi and, under
+    // 'territory', captures so far (estimate_player_totals(), ai/include/model/evaluator.h).
     scoreEstimate: number[];
 }
 

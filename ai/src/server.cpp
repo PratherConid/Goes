@@ -395,7 +395,7 @@ static SearchResult search_move(AnyModel& model, const SessionState& sess, const
 }
 
 // shared/types.ts's AIData for `result`, searched from `state`: its root network policy, root
-// child visits and search averages, split per node and per pair.
+// child visits and search averages, the ownership split per node and the rank per pair.
 static json search_aidata(const SearchResult& result, const BoardState& state) {
     int N = state.N, C = state.num_stones + 1;
     auto head = [&](int h) {
@@ -408,7 +408,7 @@ static json search_aidata(const SearchResult& result, const BoardState& state) {
     for (size_t k = 0; k < rank.size(); k++)
         rank[k].assign(result.pair_probs.begin() + 3 * k, result.pair_probs.begin() + 3 * (k + 1));
     return {{"policy", result.nn_policy}, {"visits", result.child_visits}, {"stoneOwnership", head(0)},
-            {"territoryOwnership", head(1)}, {"rank", rank}, {"scoreEstimate", result.pair_diff}};
+            {"territoryOwnership", head(1)}, {"rank", rank}, {"scoreEstimate", result.totals}};
 }
 
 // The /move response (see the header comment) for `result`, searched from `state` on an N-node board.
