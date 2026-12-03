@@ -85,16 +85,18 @@ const _boardConfigNames = [
 ];
 
 
-// A color theme names every themeable color: the three SVG board colors (drawn directly via
+// A color theme names every themeable color: the SVG board colors (drawn directly via
 // setAttribute, so switching themes must reassign the module-level COLOR_GRID/COLOR_ILLEGAL/
-// COLOR_BOARD variables below) plus the surrounding UI chrome, which index.html defines entirely
-// as CSS custom properties (--color-*) on :root - switching a theme just overwrites those on
-// document.documentElement.style. Player stone colors (colorGen, a ColorGen - shared/types.ts) are
+// COLOR_BOARD/COLOR_VISIT_COUNT variables below) plus the surrounding UI chrome, which index.html
+// defines entirely as CSS custom properties (--color-*) on :root - switching a theme just
+// overwrites those on document.documentElement.style. Player stone colors (colorGen, a ColorGen - shared/types.ts) are
 // deliberately NOT themed - they're shared game data, not purely visual chrome.
 interface ColorTheme {
     grid: string;
     illegal: string;
     board: string;
+    // The engine's visit counts ('tvc').
+    visitCount: string;
     css: Record<string, string>;
 }
 
@@ -105,6 +107,7 @@ const COLOR_THEMES: Record<string, ColorTheme> = {
         grid: '#000000',
         illegal: '#ba9347',
         board: '#e5b24c',
+        visitCount: '#000000',
         css: {
             '--color-bg-main': '#997750',
             '--color-bg-panel': '#b0895c',
@@ -144,6 +147,7 @@ const COLOR_THEMES: Record<string, ColorTheme> = {
         grid: '#000000',
         illegal: '#ba9347',
         board: '#e5b24c',
+        visitCount: '#000000',
         css: {
             '--color-bg-main': '#ffffff',
             '--color-bg-panel': '#e4e4e4',
@@ -172,6 +176,7 @@ const COLOR_THEMES: Record<string, ColorTheme> = {
 let COLOR_GRID    = COLOR_THEMES.wooden!.grid;
 let COLOR_ILLEGAL = COLOR_THEMES.wooden!.illegal;
 let COLOR_BOARD   = COLOR_THEMES.wooden!.board;
+let COLOR_VISIT_COUNT = COLOR_THEMES.wooden!.visitCount;
 
 // Applies a COLOR_THEMES entry: reassigns the module-level SVG board color variables (picked up by
 // the next drawBoardFull() call - every command handler triggers one via _render()) and overwrites
@@ -181,6 +186,7 @@ function applyColorTheme(theme: ColorTheme): void {
     COLOR_GRID = theme.grid;
     COLOR_ILLEGAL = theme.illegal;
     COLOR_BOARD = theme.board;
+    COLOR_VISIT_COUNT = theme.visitCount;
     for (const [prop, value] of Object.entries(theme.css))
         document.documentElement.style.setProperty(prop, value);
 }
@@ -201,6 +207,9 @@ const STONE_RADIUS_FACTOR = 0.42;
 
 // A territory-estimate marker's radius as a fraction of a stone's.
 const ESTIMATE_RADIUS_RATIO = 2 / 3;
+
+// A visit-count character's width as a fraction of cell, so any 4 characters fit in one unit.
+const VISIT_COUNT_CHAR_WIDTH = 0.24;
 
 // How the territory estimate ('tte') marks each node: a pie chart with a wedge per stone type, or
 // one circle of the stone types' colors mixed in proportion.
@@ -228,6 +237,15 @@ function estimatedPointOwnership(aidata: AIData): number[][] {
         const numStones = (row.length - 1) / 2;
         return row.slice(0, numStones + 1).map((p, s) => (s === 0 ? p : p + row[numStones + s]));
     });
+}
+
+// Per node, AIData.visits summed over every stone type's move there (pass excluded).
+function nodeVisitCounts(aidata: AIData, N: number): number[] {
+    const counts = new Array<number>(N).fill(0);
+    const numStones = (aidata.visits.length - 1) / N;
+    for (let s = 0; s < numStones; s++)
+        for (let i = 0; i < N; i++) counts[i] += aidata.visits[s * N + i];
+    return counts;
 }
 
 // ── layout helper ────────────────────────────────────────────────────────────
@@ -417,6 +435,29 @@ function drawPie(
     g.appendChild(pie);
 }
 
+// A visit count centered at (sx, sy), every character exactly charWidth wide: textLength stretches
+// the glyphs to fit, from a font size at which a monospace digit (about 0.6em) already nearly does.
+function drawVisitCount(
+    g: SVGElement, sx: number, sy: number, count: number, charWidth: number, alpha: number,
+): void {
+    const text = String(count);
+    const t = document.createElementNS(SVG_NS, 'text');
+    t.setAttribute('x', String(sx));
+    t.setAttribute('y', String(sy));
+    t.setAttribute('text-anchor', 'middle');
+    t.setAttribute('dominant-baseline', 'central');
+    t.setAttribute('font-family', 'monospace');
+    t.setAttribute('font-size', String(charWidth / 0.6));
+    t.setAttribute('textLength', String(text.length * charWidth));
+    t.setAttribute('lengthAdjust', 'spacingAndGlyphs');
+    t.setAttribute('fill', COLOR_VISIT_COUNT);
+    // So a click or orbit drag starting on a count acts on the board, without selecting the text.
+    t.setAttribute('pointer-events', 'none');
+    if (alpha !== 1) t.setAttribute('opacity', String(alpha));
+    t.textContent = text;
+    g.appendChild(t);
+}
+
 // Everything drawBoardFull can draw, tagged with the depth (z, after camera rotation - larger is
 // nearer, see boardLayout()) it should be painter's-algorithm-sorted by, plus the exact argument
 // tuple its drawing function above takes. A grid line's depth is its FAR endpoint's (the smaller of
@@ -430,7 +471,8 @@ type DrawItem =
     | { kind: 'starPoint'; depth: number; args: [number, number, number, number] }
     | { kind: 'stone'; depth: number; args: [number, number, number, string, string | null, number] }
     | { kind: 'territorySquare'; depth: number; args: [number, number, number, string, number] }
-    | { kind: 'pie'; depth: number; args: [number, number, number, [number, string][], number] };
+    | { kind: 'pie'; depth: number; args: [number, number, number, [number, string][], number] }
+    | { kind: 'visitCount'; depth: number; args: [number, number, number, number, number] };
 
 function drawItem(g: SVGElement, defs: SVGDefsElement, item: DrawItem): void {
     switch (item.kind) {
@@ -439,6 +481,7 @@ function drawItem(g: SVGElement, defs: SVGDefsElement, item: DrawItem): void {
         case 'stone': return drawStone(g, ...item.args);
         case 'territorySquare': return drawTerritorySquare(g, ...item.args);
         case 'pie': return drawPie(g, ...item.args);
+        case 'visitCount': return drawVisitCount(g, ...item.args);
     }
 }
 
@@ -453,6 +496,8 @@ function drawItem(g: SVGElement, defs: SVGDefsElement, item: DrawItem): void {
 // over its node's stone (ESTIMATE_RADIUS_RATIO of a stone's radius) as its theme says: a pie
 // chart with a wedge per stone type sized by that type's probability, class 0 (no one's) left
 // undrawn; or one circle of the stone types' mixed colors, class 0's share see-through.
+// visitCounts: if non-null, nodeVisitCounts()'s per-node counts, each nonzero one drawn over its
+// node (and its territory-estimate marker) - see drawVisitCount().
 // showNodes: if true, every node (regardless of board shape, unlike the rect-only star points
 // below) gets the same small dot a star point does.
 // dim: if true, grid lines, stones, and the territory overlay are all wrapped in a
@@ -470,6 +515,7 @@ function drawBoardFull(
     colorGen: ColorGen,
     territoryOwner: number[] | null = null,
     territoryEstimate: { ownership: number[][]; theme: TerritoryEstimateTheme } | null = null,
+    visitCounts: number[] | null = null,
     showNodes = false,
     dim = false,
     viewport: Viewport = defaultViewport(view.emb.embDim),
@@ -599,6 +645,25 @@ function drawBoardFull(
                 const owned = slices.reduce((t, [f]) => t + f, 0);
                 items.push({ kind: 'stone', depth, args: [sx, sy, r, mixColors(slices), null, alphaOf(depth) * owned] });
             }
+        }
+    }
+
+    // visit counts - at a stone's depth, pushed after the territory-estimate markers so the stable
+    // sort draws each over its own node's marker.
+    if (visitCounts !== null) {
+        for (let i = 0; i < N; i++) {
+            if (visitCounts[i] === 0) continue;
+            const [x, y, z] = pos[i];
+            const depth = z + 0.1 * STONE_RADIUS_FACTOR;
+            const scale = scaleOf(z);
+            if (scale === null) continue;
+            items.push({
+                kind: 'visitCount', depth,
+                args: [
+                    screenX(x * scale), screenY(y * scale), visitCounts[i],
+                    cell * VISIT_COUNT_CHAR_WIDTH * scale, alphaOf(depth),
+                ],
+            });
         }
     }
 
@@ -742,6 +807,8 @@ export class Renderer {
     // The territory estimate on plies with AIData ('tte'), drawn in territoryEstimateTheme.
     showTerritoryEstimate = false;
     territoryEstimateTheme: TerritoryEstimateTheme = 'mix';
+    // The search's per-node visit counts on plies with AIData ('tvc').
+    showVisitCounts = false;
     showIllegalMoves = false;
     showNodes = false;
     colorTheme = 'default';
@@ -1456,10 +1523,10 @@ export class Renderer {
     }
 
     // Requests the analyses this render needs and plays an engine's move from its ply's analysis -
-    // local games only, not during self-play. The displayed ply is analyzed while 'tte' is on, and
-    // the live ply when an engine is to move there (a 'localEngine' slot's turn, or 'em' moves
-    // left) and the board shows it; every other request in flight is cancelled. While its ply's
-    // request is pending the engine just waits - the reply's _render() comes back here.
+    // local games only, not during self-play. The displayed ply is analyzed while 'tte' or 'tvc' is
+    // on, and the live ply when an engine is to move there (a 'localEngine' slot's turn, or 'em'
+    // moves left) and the board shows it; every other request in flight is cancelled. While its
+    // ply's request is pending the engine just waits - the reply's _render() comes back here.
     // A ply is searched with the emsim/temp of the 'localEngine' slot to move there, else the global
     // ones, so one analysis serves both the display and the engine.
     // TODO: an analysis made before those settings changed is still reused.
@@ -1470,7 +1537,8 @@ export class Renderer {
         if (v.gameOver || !atLive) this.analysis.remainingMoves = 0;
         const turnPi = ag.config.players.get(v.nextTurn.player);
         const engineToMove = !v.gameOver && atLive && (this.analysis.remainingMoves > 0 || turnPi?.type === 'localEngine');
-        const displayed = this.showTerritoryEstimate && !(atLive && v.gameOver) ? ag.displayPlyNum : null;
+        const displayed = (this.showTerritoryEstimate || this.showVisitCounts) && !(atLive && v.gameOver)
+            ? ag.displayPlyNum : null;
         const wanted = [...(engineToMove ? [live] : []), ...(displayed !== null ? [displayed] : [])];
         this.analysis.cancelExcept(ag.bs, wanted);
 
@@ -1593,6 +1661,7 @@ export class Renderer {
                       this.showTerritory ? v.history[this._active.displayPlyNum].score.territoryOwner : null,
                       this.showTerritoryEstimate && isAIData(aidata)
                           ? { ownership: estimatedPointOwnership(aidata), theme: this.territoryEstimateTheme } : null,
+                      this.showVisitCounts && isAIData(aidata) ? nodeVisitCounts(aidata, v.N) : null,
                       this.showNodes,
                       this.selectingStone, this._active.viewport, () => this.nextGradientId++);
         if (this.selectingStone) {
@@ -1723,7 +1792,7 @@ export class Renderer {
                 svg.appendChild(bg);
                 drawBoardFull(
                     svg, v, this._active.bs.adj, he.board, this._active.config, size, size, null,
-                    this.colorGen, null, null, false, false, this._active.viewport, () => this.nextGradientId++,
+                    this.colorGen, null, null, null, false, false, this._active.viewport, () => this.nextGradientId++,
                 );
             });
         }
@@ -1754,6 +1823,7 @@ export class Renderer {
             ${row('ttt',         'Toggle territory display in the main board area')}
             ${row('tte',         'Toggle the engine\'s territory estimate on the main board')}
             ${row('tte pie|mix', 'Show the territory estimate as pie charts / one mixed-color circle per node (default mix)')}
+            ${row('tvc',         'Toggle AI visit count display: the search\'s visits at each node on the main board')}
             ${row('timv',        'Toggle illegal move markers on the main board')}
             ${row('tlv',         'Toggle lock view: lock/unlock camera rotation on the main board')}
             ${row('tnode',       'Toggle node markers: draw a small dot at every node on the main board')}
@@ -2859,6 +2929,7 @@ export class Renderer {
             <div><b>Auto forced:</b> ${this.autoForced}</div>
             <div><b>Show Territory:</b> ${this.showTerritory}</div>
             <div><b>Show Territory Estimate:</b> ${this.showTerritoryEstimate} (${this.territoryEstimateTheme})</div>
+            <div><b>Show Visit Counts:</b> ${this.showVisitCounts}</div>
             <div><b>Show Illegal Moves:</b> ${this.showIllegalMoves}</div>
             <div><b>Evaluation:</b> ${evalStr}</div>
             <div><b>Viewport:</b> <button id="status-configure-viewport-btn" class="status-login-btn">Configure</button></div>
@@ -3505,6 +3576,7 @@ export class Renderer {
                 this.showTerritoryEstimate = true;
             } else { this._setCmdOutput('Usage: tte [pie|mix]'); return; }
         }
+        else if (cmd === 'tvc')  this.showVisitCounts = !this.showVisitCounts;
         else if (cmd === 'timv') this.showIllegalMoves = !this.showIllegalMoves;
         else if (cmd === 'tlv')  this._active.rotationLocked = !this._active.rotationLocked;
         else if (cmd === 'tnode') this.showNodes = !this.showNodes;
