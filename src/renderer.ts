@@ -199,8 +199,22 @@ const DRAG_THRESHOLD_PX = 4;
 // own radius without mixing pixel-space and natural-unit-space quantities.
 const STONE_RADIUS_FACTOR = 0.42;
 
-// A territory-estimate pie chart's radius as a fraction of a stone's.
-const ESTIMATE_PIE_RADIUS_RATIO = 2 / 3;
+// A territory-estimate marker's radius as a fraction of a stone's.
+const ESTIMATE_RADIUS_RATIO = 2 / 3;
+
+// How the territory estimate ('tte') marks each node: a pie chart with a wedge per stone type, or
+// one circle of the stone types' colors mixed in proportion.
+type TerritoryEstimateTheme = 'pie' | 'mix';
+
+// The proportional mixture of `slices`' "#rrggbb" colors: each channel averaged with the slices'
+// fractions as weights.
+function mixColors(slices: [number, string][]): string {
+    const total = slices.reduce((t, [f]) => t + f, 0);
+    const channel = (k: number) =>
+        Math.round(slices.reduce((t, [f, c]) => t + f * parseInt(c.slice(1 + 2 * k, 3 + 2 * k), 16), 0) / total);
+    const hex = (n: number) => n.toString(16).padStart(2, '0');
+    return `#${hex(channel(0))}${hex(channel(1))}${hex(channel(2))}`;
+}
 
 function isAIData(s: AIDataState): s is AIData {
     return s !== null && typeof s === 'object';
@@ -439,9 +453,10 @@ function drawItem(g: SVGElement, defs: SVGDefsElement, item: DrawItem): void {
 // nodes illegal for every offered stone are marked with COLOR_ILLEGAL.
 // territoryOwner: if non-null, each node with territoryOwner[i] > 0 is marked with a small
 // square (side = cell/4, grey-lined with stroke-width = side/6) colored by that stone type.
-// ownershipEstimate: if non-null, estimatedPointOwnership()'s per-node distributions - each node
-// gets a pie chart (ESTIMATE_PIE_RADIUS_RATIO of a stone's radius, drawn over its stone) with a
-// wedge per stone type, sized by that type's probability; class 0 (no one's) is left undrawn.
+// territoryEstimate: if non-null, estimatedPointOwnership()'s per-node distributions, each drawn
+// over its node's stone (ESTIMATE_RADIUS_RATIO of a stone's radius) as its theme says: a pie
+// chart with a wedge per stone type sized by that type's probability, class 0 (no one's) left
+// undrawn; or one circle of the stone types' mixed colors, class 0's share see-through.
 // showNodes: if true, every node (regardless of board shape, unlike the rect-only star points
 // below) gets the same small dot a star point does.
 // dim: if true, grid lines, stones, and the territory overlay are all wrapped in a
@@ -458,7 +473,7 @@ function drawBoardFull(
     legalMoves: (Set<number> | null)[][] | null,
     colorGen: ColorGen,
     territoryOwner: number[] | null = null,
-    ownershipEstimate: number[][] | null = null,
+    territoryEstimate: { ownership: number[][]; theme: TerritoryEstimateTheme } | null = null,
     showNodes = false,
     dim = false,
     viewport: Viewport = defaultViewport(view.emb.embDim),
@@ -568,25 +583,26 @@ function drawBoardFull(
         }
     }
 
-    // territory-estimate pies - at a stone's depth, pushed after the stones so the stable sort
+    // territory-estimate markers - at a stone's depth, pushed after the stones so the stable sort
     // below draws each over its own node's stone.
-    if (ownershipEstimate !== null) {
+    if (territoryEstimate !== null) {
+        const { ownership, theme } = territoryEstimate;
         for (let i = 0; i < N; i++) {
             const [x, y, z] = pos[i];
             const depth = z + 0.1 * STONE_RADIUS_FACTOR;
             const scale = scaleOf(z);
             if (scale === null) continue;
             const slices: [number, string][] = [];
-            for (let s = 1; s < ownershipEstimate[i].length; s++)
-                if (ownershipEstimate[i][s] > 1e-3) slices.push([ownershipEstimate[i][s], colorGen.getTuned(s)]);
+            for (let s = 1; s < ownership[i].length; s++)
+                if (ownership[i][s] > 1e-3) slices.push([ownership[i][s], colorGen.getTuned(s)]);
             if (slices.length === 0) continue;
-            items.push({
-                kind: 'pie', depth,
-                args: [
-                    screenX(x * scale), screenY(y * scale), stone_r * ESTIMATE_PIE_RADIUS_RATIO * scale,
-                    slices, alphaOf(depth),
-                ],
-            });
+            const sx = screenX(x * scale), sy = screenY(y * scale), r = stone_r * ESTIMATE_RADIUS_RATIO * scale;
+            if (theme === 'pie') {
+                items.push({ kind: 'pie', depth, args: [sx, sy, r, slices, alphaOf(depth)] });
+            } else {
+                const owned = slices.reduce((t, [f]) => t + f, 0);
+                items.push({ kind: 'stone', depth, args: [sx, sy, r, mixColors(slices), null, alphaOf(depth) * owned] });
+            }
         }
     }
 
@@ -727,8 +743,9 @@ export class Renderer {
     selfPlay   = false;
     autoForced = false;
     showTerritory = false;
-    // Territory-estimate pie charts on plies with AIData ('tte').
+    // The territory estimate on plies with AIData ('tte'), drawn in territoryEstimateTheme.
     showTerritoryEstimate = false;
+    territoryEstimateTheme: TerritoryEstimateTheme = 'mix';
     showIllegalMoves = false;
     showNodes = false;
     colorTheme = 'default';
@@ -1447,8 +1464,9 @@ export class Renderer {
     // the live ply when an engine is to move there (a 'localEngine' slot's turn, or 'em' moves
     // left) and the board shows it; every other request in flight is cancelled. While its ply's
     // request is pending the engine just waits - the reply's _render() comes back here.
-    // TODO: display-only analyses use the global emsim/temp, and an engine plays whatever analysis
-    // its ply already has, even one made for the display with other settings.
+    // A ply is searched with the emsim/temp of the 'localEngine' slot to move there, else the global
+    // ones, so one analysis serves both the display and the engine.
+    // TODO: an analysis made before those settings changed is still reused.
     private _updateAnalysis(v: BoardView): void {
         const ag = this._active;
         if (!this.activeIdx.startsWith('L_') || this.selfPlay) { this.analysis.cancel(); return; }
@@ -1466,12 +1484,13 @@ export class Renderer {
         };
         for (const ply of wanted) {
             if (v.history[ply].aidata !== null) continue;
-            // The engine's ply is searched with a 'localEngine' slot's own emsim/temp (always
-            // concrete - an omitted one defaults to the global value when the slot is configured).
-            const own = ply === live && engineToMove && turnPi?.type === 'localEngine';
+            // A slot's emsim/temp are always concrete - an omitted one defaults to the global value
+            // when the slot is configured.
+            const pi = ag.config.players.get(v.turnList[ply % v.turnList.length].player);
+            const own = pi?.type === 'localEngine';
             this.analysis.request(
                 this.activeIdx.slice(2), ag.config, ag.bs, ply,
-                own ? turnPi.emsim : this.emNumSims, own ? turnPi.temp : this.emTemperature, onDone,
+                own ? pi.emsim : this.emNumSims, own ? pi.temp : this.emTemperature, onDone,
             );
         }
 
@@ -1576,7 +1595,8 @@ export class Renderer {
                       this.showIllegalMoves ? v.history[this._active.displayPlyNum].legalMoves.captures : null,
                       this.colorGen,
                       this.showTerritory ? v.history[this._active.displayPlyNum].score.territoryOwner : null,
-                      this.showTerritoryEstimate && isAIData(aidata) ? estimatedPointOwnership(aidata) : null,
+                      this.showTerritoryEstimate && isAIData(aidata)
+                          ? { ownership: estimatedPointOwnership(aidata), theme: this.territoryEstimateTheme } : null,
                       this.showNodes,
                       this.selectingStone, this._active.viewport, () => this.nextGradientId++);
         if (this.selectingStone) {
@@ -1736,7 +1756,8 @@ export class Renderer {
             ${row('bw &lt;n&gt;','Step display backward n plies')}
             ${row('h &lt;n&gt;', 'Show n entries in the history panel')}
             ${row('ttt',         'Toggle territory display in the main board area')}
-            ${row('tte',         'Toggle the engine\'s territory-estimate pie charts on the main board')}
+            ${row('tte',         'Toggle the engine\'s territory estimate on the main board')}
+            ${row('tte pie|mix', 'Show the territory estimate as pie charts / one mixed-color circle per node (default mix)')}
             ${row('timv',        'Toggle illegal move markers on the main board')}
             ${row('tlv',         'Toggle lock view: lock/unlock camera rotation on the main board')}
             ${row('tnode',       'Toggle node markers: draw a small dot at every node on the main board')}
@@ -2841,7 +2862,7 @@ export class Renderer {
             <div><b>Self play:</b> ${this.selfPlay}</div>
             <div><b>Auto forced:</b> ${this.autoForced}</div>
             <div><b>Show Territory:</b> ${this.showTerritory}</div>
-            <div><b>Show Territory Estimate:</b> ${this.showTerritoryEstimate}</div>
+            <div><b>Show Territory Estimate:</b> ${this.showTerritoryEstimate} (${this.territoryEstimateTheme})</div>
             <div><b>Show Illegal Moves:</b> ${this.showIllegalMoves}</div>
             <div><b>Evaluation:</b> ${evalStr}</div>
             <div><b>Viewport:</b> <button id="status-configure-viewport-btn" class="status-login-btn">Configure</button></div>
@@ -3480,7 +3501,14 @@ export class Renderer {
         else if (cmd === 'ascd') this.newCfg.allowSuicide = !this.newCfg.allowSuicide;
         else if (cmd === 'af')   this.autoForced = !this.autoForced;
         else if (cmd === 'ttt')  this.showTerritory = !this.showTerritory;
-        else if (cmd === 'tte')  this.showTerritoryEstimate = !this.showTerritoryEstimate;
+        else if (cmd === 'tte') {
+            const theme = parts[1]?.toLowerCase();
+            if (theme === undefined) this.showTerritoryEstimate = !this.showTerritoryEstimate;
+            else if (theme === 'pie' || theme === 'mix') {
+                this.territoryEstimateTheme = theme;
+                this.showTerritoryEstimate = true;
+            } else { this._setCmdOutput('Usage: tte [pie|mix]'); return; }
+        }
         else if (cmd === 'timv') this.showIllegalMoves = !this.showIllegalMoves;
         else if (cmd === 'tlv')  this._active.rotationLocked = !this._active.rotationLocked;
         else if (cmd === 'tnode') this.showNodes = !this.showNodes;
