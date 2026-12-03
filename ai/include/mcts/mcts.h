@@ -9,9 +9,11 @@
 
 // The network outputs a search needs for one position, on the CPU.
 struct NNRow {
-    std::vector<float> policy;  // num_stones*N+1 action probabilities
-    std::vector<float> totals;  // num_players expected final totals (estimate_player_totals())
-    std::vector<float> rank;    // num_rank_pairs*3 pair-outcome probabilities
+    std::vector<float> policy;     // num_stones*N+1 action probabilities
+    std::vector<float> totals;     // num_players expected final totals (estimate_player_totals())
+    std::vector<float> rank;       // num_rank_pairs*3 pair-outcome probabilities
+    std::vector<float> ownership;  // 2*N*(num_stones+1), [head][node][class] - the stone (head 0)
+                                   // and territory (head 1) ownership distributions
 };
 
 // Evaluates one position, blocking until its outputs are ready - a direct network call, or a
@@ -78,7 +80,13 @@ struct SearchResult {
     std::vector<float> utility;        // per player, search average
     std::vector<float> win;            // per player, search average of the win term
     std::vector<float> pair_probs;     // num_rank_pairs*3, search average
+    std::vector<float> pair_diff;      // num_rank_pairs, search average of each pair's expected
+                                       // first-minus-second final total
+    std::vector<float> ownership;      // NNRow::ownership's layout, search average (a terminal leaf
+                                       // counted at its exact ownership)
     std::vector<float> nn_pair_probs;  // num_rank_pairs*3, the root's own network evaluation
+    std::vector<float> nn_policy;      // the root's own network policy
+    std::vector<int> child_visits;     // the root's children's visit counts
     int visits = 0;
 };
 

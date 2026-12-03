@@ -44,8 +44,8 @@
 //     policy     float[]    - the search's policy over all actions (length num_stones*N+1)
 //     value      float      - the search's utility for the player to move, in [-1, 1]-ish
 //                             (mcts/utility.h)
-//     aidata     object     - the network's own evaluation of the searched position, in
-//                             shared/types.ts's AIData shape (see position_aidata())
+//     aidata     object     - the search's evaluation of the position, in shared/types.ts's
+//                             AIData shape (see search_aidata())
 //     session_id string     - token to include in the next request for this game
 //
 //   The server maintains a cached BoardState per session_id. On each request it
@@ -394,6 +394,23 @@ static SearchResult search_move(AnyModel& model, const SessionState& sess, const
     });
 }
 
+// shared/types.ts's AIData for `result`, searched from `state`: its root network policy, root
+// child visits and search averages, split per node and per pair.
+static json search_aidata(const SearchResult& result, const BoardState& state) {
+    int N = state.N, C = state.num_stones + 1;
+    auto head = [&](int h) {
+        std::vector<std::vector<float>> per_node(N);
+        for (int i = 0; i < N; i++)
+            per_node[i].assign(result.ownership.begin() + (h * N + i) * C, result.ownership.begin() + (h * N + i + 1) * C);
+        return per_node;
+    };
+    std::vector<std::vector<float>> rank(num_rank_pairs(state.num_players));
+    for (size_t k = 0; k < rank.size(); k++)
+        rank[k].assign(result.pair_probs.begin() + 3 * k, result.pair_probs.begin() + 3 * (k + 1));
+    return {{"policy", result.nn_policy}, {"visits", result.child_visits}, {"stoneOwnership", head(0)},
+            {"territoryOwnership", head(1)}, {"rank", rank}, {"scoreEstimate", result.pair_diff}};
+}
+
 // The /move response (see the header comment) for `result`, searched from `state` on an N-node board.
 static json move_response(const SearchResult& result, const BoardState& state, int N, const std::string& session_id) {
     json resp;
@@ -409,33 +426,9 @@ static json move_response(const SearchResult& result, const BoardState& state, i
     // The mover is next_turn.player (stone_to_player_map is scoring-only - see
     // shared/types.ts's TurnInfo).
     resp["value"]      = result.utility[state.next_turn.player - 1];
+    resp["aidata"]     = search_aidata(result, state);
     resp["session_id"] = session_id;
     return resp;
-}
-
-// shared/types.ts's AIData for `sess`'s position: one network evaluation, read back at the board's
-// nodes - the policy, totals and rank as output_rows() (mcts.h) reads them for a search, plus the
-// ownership heads, (2, N, num_stones+1).
-static json position_aidata(AnyModel& model, const SessionState& sess) {
-    Evaluator evaluator = make_evaluator(model);
-    const BoardState& state = *sess.state;
-    ModelInput input = evaluator.prepare(state, sess.game_input);
-    ModelOutput out = evaluator.run({&input});
-    NNRow row = output_rows(out, {&input}, {&state})[0];
-
-    auto slot = sess.game_input->slots.slot.to(out.ownership.device());
-    auto ownership = out.ownership[0].index_select(1, slot).to(torch::kCPU).contiguous();
-    const float* own = ownership.data_ptr<float>();
-    int64_t N = ownership.size(1), C = ownership.size(2);
-    auto head = [&](int64_t h) {
-        std::vector<std::vector<float>> per_node(N);
-        for (int64_t i = 0; i < N; i++) per_node[i].assign(own + (h * N + i) * C, own + (h * N + i + 1) * C);
-        return per_node;
-    };
-    std::vector<std::vector<float>> rank(num_rank_pairs(state.num_players));
-    for (size_t k = 0; k < rank.size(); k++) rank[k].assign(row.rank.begin() + 3 * k, row.rank.begin() + 3 * (k + 1));
-    return {{"policy", row.policy}, {"stoneOwnership", head(0)}, {"territoryOwnership", head(1)},
-            {"rank", rank}, {"scoreEstimate", row.totals}};
 }
 
 // The response to a parsed /move request. The caller holds ss.mutex.
@@ -450,9 +443,7 @@ static json play_move(ServerState& ss, const MoveRequest& req) {
         throw std::runtime_error("Board state mismatch: replayed board does not match provided board");
     if (sess->state->game_over())
         throw std::runtime_error("the game is already over");
-    json resp = move_response(search_move(model, *sess, req), *sess->state, bc->N, session_id);
-    resp["aidata"] = position_aidata(model, *sess);
-    return resp;
+    return move_response(search_move(model, *sess, req), *sess->state, bc->N, session_id);
 }
 
 // ── Main ──────────────────────────────────────────────────────────────────────

@@ -265,6 +265,9 @@ std::vector<NNRow> output_rows(const ModelOutput& out, const std::vector<const M
                       .to(torch::kCPU).contiguous();
     auto rank = out.rank.to(torch::kCPU).contiguous().view({B, -1});
     auto policy = out.policy.to(torch::kCPU).contiguous();
+    auto own = out.ownership.to(torch::kCPU).contiguous();  // (B, 2, S, C)
+    int64_t S = own.size(2), C = own.size(3);
+    const float* own_p = own.data_ptr<float>();
     auto to_vec = [](const torch::Tensor& t) {
         const float* p = t.data_ptr<float>();
         return std::vector<float>(p, p + t.numel());
@@ -272,7 +275,17 @@ std::vector<NNRow> output_rows(const ModelOutput& out, const std::vector<const M
     std::vector<NNRow> rows(states.size());
     for (int64_t j = 0; j < B; j++) {
         auto row_policy = policy[j].index_select(0, inputs[j]->game->action_index);
-        rows[j] = NNRow{to_vec(row_policy.contiguous()), to_vec(totals[j]), to_vec(rank[j])};
+        rows[j] = NNRow{to_vec(row_policy.contiguous()), to_vec(totals[j]), to_vec(rank[j]), {}};
+        auto slot = inputs[j]->game->slots.slot.contiguous();
+        const int64_t* slot_p = slot.data_ptr<int64_t>();
+        int64_t N = slot.numel();
+        std::vector<float>& row_own = rows[j].ownership;
+        row_own.reserve(2 * N * C);
+        for (int64_t h = 0; h < 2; h++)
+            for (int64_t i = 0; i < N; i++) {
+                const float* src = own_p + ((j * 2 + h) * S + slot_p[i]) * C;
+                row_own.insert(row_own.end(), src, src + C);
+            }
     }
     return rows;
 }
@@ -311,13 +324,28 @@ static void evaluate_node(MCTSNode& n, const NNRow& row, std::vector<float>& cen
     n.evaluated = true;
 }
 
+// Adds a game-over position's exact ownership to `sum` (NNRow::ownership's layout): one-hot at each
+// node's occupant and territory owner, the ownership heads' targets (build_game_record(),
+// training/self_play.h).
+static void add_exact_ownership(const BoardState& s, std::vector<double>& sum) {
+    int N = s.N, C = s.num_stones + 1;
+    const std::vector<int>& territory = s.score().territory_owner;
+    for (int i = 0; i < N; i++) {
+        sum[i * C + s.board[i]] += 1.0;
+        sum[(N + i) * C + territory[i]] += 1.0;
+    }
+}
+
 SearchResult MCTS::search(const BoardState& state, const RootSettings& settings, const NNQuery& nn) {
     int N = state.N, A = state.num_stones * N + 1;
     // The tree's own HistoryManager, declared before the root so it outlives every node.
     HistoryManager hm;
     auto root = std::make_unique<MCTSNode>(state.copy_with_hm(&hm));
     std::vector<float> centers;
-    evaluate_node(*root, nn(root->state), centers, /*set_centers=*/true, params_.utility);
+    NNRow root_row = nn(root->state);
+    evaluate_node(*root, root_row, centers, /*set_centers=*/true, params_.utility);
+    // The leaf ownership of every root visit, as MCTSNode's sums - kept for the root only.
+    std::vector<double> ownership_sum(root_row.ownership.begin(), root_row.ownership.end());
 
     if (settings.policy_temperature != 1.0f && !root->prior.empty()) {
         float max_p = *std::max_element(root->prior.begin(), root->prior.end());
@@ -356,7 +384,9 @@ SearchResult MCTS::search(const BoardState& state, const RootSettings& settings,
                     pair_eval_to_utility(child->own.pair, centers, child->state.num_players, N, params_.utility,
                                          child->own.utility, child->own.win);
                 } else {
-                    evaluate_node(*child, nn(child->state), centers, /*set_centers=*/false, params_.utility);
+                    NNRow row = nn(child->state);
+                    evaluate_node(*child, row, centers, /*set_centers=*/false, params_.utility);
+                    for (size_t k = 0; k < row.ownership.size(); k++) ownership_sum[k] += row.ownership[k];
                 }
                 node = child.get();
                 path.push_back(node);
@@ -366,6 +396,7 @@ SearchResult MCTS::search(const BoardState& state, const RootSettings& settings,
             path.push_back(node);
         }
         for (MCTSNode* n : path) n->add(node->own);
+        if (node->terminal) add_exact_ownership(node->state, ownership_sum);
 
         if (!recentered && root->visits >= std::min(params_.center_presearch_visits, settings.visits)) {
             std::vector<float> avg_diff(root->diff_sum.size());
@@ -380,7 +411,11 @@ SearchResult MCTS::search(const BoardState& state, const RootSettings& settings,
     res.visits = root->visits;
     res.policy_target.assign(A, 0.0f);
     res.root_prior.assign(A, 0.0f);
-    for (size_t k = 0; k < root->actions.size(); k++) res.root_prior[root->actions[k]] = root->prior[k];
+    res.child_visits.assign(A, 0);
+    for (size_t k = 0; k < root->actions.size(); k++) {
+        res.root_prior[root->actions[k]] = root->prior[k];
+        if (root->children[k]) res.child_visits[root->actions[k]] = root->children[k]->visits;
+    }
     if (!root->actions.empty()) {
         auto target_values = play_selection_values(*root, /*use_lcb=*/true);
         auto move_values = params_.lcb_for_move ? target_values : play_selection_values(*root, false);
@@ -400,6 +435,9 @@ SearchResult MCTS::search(const BoardState& state, const RootSettings& settings,
     res.utility = mean(root->utility_sum);
     res.win = mean(root->win_sum);
     res.pair_probs = mean(root->pair_sum);
+    res.pair_diff = mean(root->diff_sum);
+    res.ownership = mean(ownership_sum);
     res.nn_pair_probs = root->own.pair.probs;
+    res.nn_policy = std::move(root_row.policy);
     return res;
 }

@@ -314,14 +314,18 @@ export interface Situation {
     lenTurnList: number;
 }
 
-// A model's evaluation of one ply's position: the engine network's outputs (ModelOutput,
-// ai/include/model/model_output.h) read back at the board's N nodes. Ownership classes are 0 =
-// none (empty / no one's territory) and s = stone type s (1..numStones), the same 0-sentinel
-// convention as `board` and ScoreData.territoryOwner.
+// A model's search of one ply's position (MCTS::search()'s SearchResult, ai/include/mcts/mcts.h),
+// read back at the board's N nodes. Fields other than policy and visits are search averages: the
+// mean over every root visit's leaf evaluation (the network's, or a game-over leaf's exact one).
+// Ownership classes are 0 = none (empty / no one's territory) and s = stone type s
+// (1..numStones), the same 0-sentinel convention as `board` and ScoreData.territoryOwner. Action
+// vectors have length numStones*N+1, stone-major: action (stone-1)*N + pos, then pass last.
 export interface AIData {
-    // The network's policy over actions, length numStones*N+1, stone-major: action
-    // (stone-1)*N + pos, then pass last.
+    // The network's policy over actions at the searched position.
     policy: number[];
+    // Per action, the visits the search gave the move's subtree (integers, 0 = unvisited or
+    // illegal); normalized, the searched policy.
+    visits: number[];
     // Per node (length N), a distribution over classes 0..numStones: the node's final occupant.
     stoneOwnership: number[][];
     // Per node (length N), a distribution over classes 0..numStones: whose territory the node
@@ -330,9 +334,10 @@ export interface AIData {
     // Per player pair (p, q), p < q, in the order (1,2), (1,3), ..., (1,P), (2,3), ..., (P-1,P)
     // (ai/include/model/rank_pairs.h): the probabilities [p ahead, tied, q ahead] of the final totals.
     rank: number[][];
-    // Expected final totals, indexed [player-1]: the ownership estimates' expected points under
-    // scoreRule, credited through stoneToPlayerMap, plus komi and, under 'territory', captures so
-    // far (estimate_player_totals(), ai/include/model/evaluator.h).
+    // Per player pair, in rank's order: the expected final total of p minus that of q. A network
+    // leaf's totals are its ownership's expected points under scoreRule, credited through
+    // stoneToPlayerMap, plus komi and, under 'territory', captures so far
+    // (estimate_player_totals(), ai/include/model/evaluator.h).
     scoreEstimate: number[];
 }
 
