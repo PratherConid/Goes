@@ -321,6 +321,8 @@ export interface Situation {
 // (1..numStones), the same 0-sentinel convention as `board` and ScoreData.territoryOwner. Action
 // vectors have length numStones*N+1, stone-major: action (stone-1)*N + pos, then pass last.
 export interface AIData {
+    // The search's chosen move - goes_server's /move response's top-level move/stone.
+    move: ReplayMove;
     // The network's policy over actions at the searched position.
     policy: number[];
     // Per action, the visits the search gave the move's subtree (integers, 0 = unvisited or
@@ -340,6 +342,11 @@ export interface AIData {
     scoreEstimate: number[];
 }
 
+// A ply's analysis: null = never requested, a number = the ID of its request in flight
+// (src/renderer.ts's AnalysisManager), 'failed' = its last request failed (retried only by the
+// 'em' command), else the result.
+export type AIDataState = AIData | number | 'failed' | null;
+
 // The rest of a ply's per-ply record - not needed by the ko-rule AVL tree, so kept separate
 // from Situation (see BoardState.history/situations).
 export interface HistoryEntry {
@@ -352,8 +359,8 @@ export interface HistoryEntry {
     // [stone-1][player-1] (same indexing as GameConfig.playerStonePlaceLimit,
     // for direct cell-by-cell comparison) - see BoardState.makeMove.
     playerStonePlaceCnt: number[][];
-    // A model's evaluation of this ply's position, or null if none has been made.
-    aidata: AIData | null;
+    // A model's analysis of this ply's position.
+    aidata: AIDataState;
 }
 
 // 'local': a slot in a local (non-online) game - never sent to the server.
@@ -366,9 +373,9 @@ export interface HistoryEntry {
 //           'client' (accepted) or the whole game is cancelled (refused). See
 //           OnlineGameManager.respondToInvite() (server/src/onlineGameManager.ts).
 // 'localEngine': a slot in a *local* game driven by the client's own AI engine calls
-//           (Renderer._fireEngineMove()) - like 'serverEngine' but client- rather than
-//           server-driven, and auto-advanced (Renderer._render()) rather than requiring
-//           the 'em' command each time.
+//           (Renderer._updateAnalysis()) - like 'serverEngine' but client- rather than
+//           server-driven, and auto-advanced (on every Renderer._render()) rather than
+//           requiring the 'em' command each time.
 export type PlayerType = 'local' | 'serverEngine' | 'client' | 'pendingInvitedOnline' | 'localEngine';
 
 export class PlayerInfo {

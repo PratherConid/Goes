@@ -5,7 +5,7 @@ import {
 import { GameConfig, FinishedGame, randomBoardSeed } from '@shared/gameConfig.js';
 import type {
     BoardView, OnlineStateResponse, PendingGame, ScoreRule, KoRule, TurnInfo, ReplayMove, ChatMessage,
-    BoardConfig, AIData,
+    BoardConfig, AIData, AIDataState,
 } from '@shared/types.js';
 import { PrescribedBoardMap, computeStarPoints } from '@shared/boardConfig.js';
 import { parseCleg, unparseCleg } from '@shared/clegParser.js';
@@ -23,7 +23,7 @@ import {
 } from './camera.js';
 
 // Single persistent WebSocket connection to the main server, shared by the
-// EngineManager (AI proxy) and the online-game commands.
+// AnalysisManager (AI proxy) and the online-game commands.
 const conn = new ServerConnection();
 
 // Filename stems (under public/game_presets/) of the GameConfig JSON presets
@@ -201,6 +201,10 @@ const STONE_RADIUS_FACTOR = 0.42;
 
 // A territory-estimate pie chart's radius as a fraction of a stone's.
 const ESTIMATE_PIE_RADIUS_RATIO = 2 / 3;
+
+function isAIData(s: AIDataState): s is AIData {
+    return s !== null && typeof s === 'object';
+}
 
 // Per node, a distribution over classes 0..numStones: the stone type s that ends up owning it,
 // by occupying it or holding it as territory - disjoint outcomes, so it's
@@ -612,61 +616,69 @@ function drawBoardFull(
     for (const item of items) drawItem(g, defs, item);
 }
 
-// ── EngineManager ────────────────────────────────────────────────────────────
+// ── AnalysisManager ──────────────────────────────────────────────────────────
 //
-// Manages a sequence of engine move requests without blocking the main thread.
-class EngineManager {
-    private _handle: RequestHandle | null = null;
+// Analysis requests to a game's engine (the server's ai/move route, forwarded to goes_server's
+// /move), at most one per ply: while in flight, the ply's HistoryEntry.aidata holds the request's
+// ID, from one counter shared by every game (see shared/types.ts's AIDataState). A reply is
+// stored only if its ply's entry still holds that ID, so replies for withdrawn plies or cancelled
+// requests are dropped.
+class AnalysisManager {
+    private _nextId = 1;
+    private _inFlight = new Map<number, { bs: BoardState; ply: number; handle: RequestHandle }>();
+    // Engine moves the 'em' command still has to play.
     remainingMoves = 0;
     sessionId: string | null = null;
 
-    get running() { return this._handle !== null || this.remainingMoves > 0; }
-
-    // Begin a new sequence of numMoves engine moves. Returns false (no-op) if already running.
-    // Caller must call _fireEngineMove() immediately after a successful register().
-    register(numMoves: number): boolean {
-        if (this.running) return false;
-        this.remainingMoves = numMoves;
-        return true;
-    }
-
-    // Fire one engine request. onMove is called with the resulting move, and the engine's evaluation
-    // of the position it searched, on success; onError is called on failure. Caller chains the next
-    // fire() inside onMove.
-    fire(
-        game_id: string,
-        config: GameConfig,
-        board: number[],
-        moves: ReplayMove[],
-        session_id: string | null,
-        num_simulations: number,
-        temperature: number,
-        onMove: (move: number | null, stone: number | null, aidata: AIData | null) => void,
-        onError: (e: any) => void,
+    // Requests an analysis of `bs`'s position at `ply` (local game `gameId`), marking the ply
+    // pending. onDone runs once the reply is stored, or the request failed (error set, the ply
+    // then 'failed') - not after cancellation.
+    request(
+        gameId: string, config: GameConfig, bs: BoardState, ply: number, numSims: number, temperature: number,
+        onDone: (error: any) => void,
     ): void {
-        const body = { game_id, config, board, moves, session_id, num_simulations, temperature };
-        const handle = conn.request<{ move: number | null; stone: number | null; session_id?: string; aidata?: AIData }>(
-            'ai/move', { body });
-        this._handle = handle;
+        const id = this._nextId++;
+        bs.history[ply].aidata = id;
+        const moves: ReplayMove[] = bs.moveInfos().slice(0, ply).map(m => ({ pos: m.pos, stone: m.stone }));
+        const body = {
+            game_id: gameId, config, board: bs.situations[ply].board, moves, session_id: this.sessionId,
+            num_simulations: numSims, temperature,
+        };
+        const handle = conn.request<{
+            move: number | null; stone: number | null; session_id?: string; aidata: Omit<AIData, 'move'>;
+        }>('ai/move', { body });
+        this._inFlight.set(id, { bs, ply, handle });
+        const pending = () => bs.history[ply]?.aidata === id;
         handle.promise
             .then(data => {
-                this._handle = null;
+                this._inFlight.delete(id);
                 if (data.session_id) this.sessionId = data.session_id;
-                this.remainingMoves--;
-                onMove(data.move, data.stone, data.aidata ?? null);
+                if (pending()) bs.history[ply].aidata = { ...data.aidata, move: { pos: data.move, stone: data.stone } };
+                onDone(null);
             })
             .catch(e => {
-                this._handle = null;
-                console.error('em:', e);
-                this.remainingMoves = 0;
-                onError(e);
+                this._inFlight.delete(id);
+                console.error('analysis:', e);
+                if (pending()) bs.history[ply].aidata = 'failed';
+                onDone(e);
             });
     }
 
-    // Abort the current sequence. If a request is in-flight its eventual response is dropped.
+    // Cancels every request in flight except those for `keep`'s plies of `bs`, returning their
+    // plies to null.
+    cancelExcept(bs: BoardState | null, keep: number[]): void {
+        for (const [id, r] of this._inFlight) {
+            if (r.bs === bs && keep.includes(r.ply)) continue;
+            r.handle.cancel();
+            this._inFlight.delete(id);
+            if (r.bs.history[r.ply]?.aidata === id) r.bs.history[r.ply].aidata = null;
+        }
+    }
+
+    // Ends the 'em' sequence and cancels every request in flight.
     cancel(): void {
-        if (this._handle) { this._handle.cancel(); this._handle = null; }
         this.remainingMoves = 0;
+        this.cancelExcept(null, []);
     }
 }
 
@@ -762,11 +774,6 @@ export class Renderer {
     // newCfg.boardDescr only once Ok's parse+typecheck succeeds (see _applyBoardEdit()).
     private _boardDescrText = '';
     private _boardDescrError: string | null = null;
-    // Dedupes 'localEngine' auto-advance attempts (see _render()) per
-    // (activeIdx, plyCount) - a failed attempt leaves plyCount unchanged, so
-    // this prevents retrying every single _render() tick in a loop; a fresh
-    // key (new game, or plyCount actually advancing) tries again naturally.
-    private _lastAutoEngineAttempt: string | null = null;
     // Generic modal-popup mechanism (currently only used for game invites) -
     // popUp is true iff currentPopup is non-null; kept as an explicit field
     // (rather than derived) per spec, and toggles #popup-overlay's
@@ -903,7 +910,7 @@ export class Renderer {
     // hidden), but init() corrects it immediately regardless.
     panelMode: 'hidden' | 'full' | 'locked' = 'locked';
     private selfPlayTimer: number | null = null;
-    private engineManager = new EngineManager();
+    private analysis = new AnalysisManager();
 
     // boardSeed: the seed `game`'s board was built with.
     constructor(game: BoardState, boardSeed: number) {
@@ -1435,49 +1442,51 @@ export class Renderer {
         });
     }
 
-    private _fireEngineMove(): void {
-        const v = this._active.bs.getView();
-        if (v.gameOver) { console.warn('em: game is already over'); this.engineManager.cancel(); return; }
-        if (this._active.displayPlyNum !== v.plyCount) {
-            console.warn('em: not at live position (navigate to end first)'); this.engineManager.cancel(); return;
+    // Requests the analyses this render needs and plays an engine's move from its ply's analysis -
+    // local games only, not during self-play. The displayed ply is analyzed while 'tte' is on, and
+    // the live ply when an engine is to move there (a 'localEngine' slot's turn, or 'em' moves
+    // left) and the board shows it; every other request in flight is cancelled. While its ply's
+    // request is pending the engine just waits - the reply's _render() comes back here.
+    // TODO: display-only analyses use the global emsim/temp, and an engine plays whatever analysis
+    // its ply already has, even one made for the display with other settings.
+    private _updateAnalysis(v: BoardView): void {
+        const ag = this._active;
+        if (!this.activeIdx.startsWith('L_') || this.selfPlay) { this.analysis.cancel(); return; }
+        const live = v.plyCount, atLive = ag.displayPlyNum === live;
+        if (v.gameOver || !atLive) this.analysis.remainingMoves = 0;
+        const turnPi = ag.config.players.get(v.nextTurn.player);
+        const engineToMove = !v.gameOver && atLive && (this.analysis.remainingMoves > 0 || turnPi?.type === 'localEngine');
+        const displayed = this.showTerritoryEstimate && !(atLive && v.gameOver) ? ag.displayPlyNum : null;
+        const wanted = [...(engineToMove ? [live] : []), ...(displayed !== null ? [displayed] : [])];
+        this.analysis.cancelExcept(ag.bs, wanted);
+
+        const onDone = (e: any) => {
+            if (e) this._setCmdOutput(`Analysis failed: ${e?.message ?? 'unknown error'}`);
+            this._render();
+        };
+        for (const ply of wanted) {
+            if (v.history[ply].aidata !== null) continue;
+            // The engine's ply is searched with a 'localEngine' slot's own emsim/temp (always
+            // concrete - an omitted one defaults to the global value when the slot is configured).
+            const own = ply === live && engineToMove && turnPi?.type === 'localEngine';
+            this.analysis.request(
+                this.activeIdx.slice(2), ag.config, ag.bs, ply,
+                own ? turnPi.emsim : this.emNumSims, own ? turnPi.temp : this.emTemperature, onDone,
+            );
         }
-        const moves: ReplayMove[] = this._active.bs.moveInfos().map(m => ({ pos: m.pos, stone: m.stone }));
-        // A 'localEngine' slot's own configured emsim/temp take precedence
-        // over the global em settings - already concretely populated (never
-        // a "0 = default" sentinel needing a fallback), since both the
-        // Configure Players "Engine" button and the soe/adde commands default
-        // an omitted sim/temp to *this.emNumSims/emTemperature at the moment
-        // the slot was configured, not to 0.
-        const turnPi = this._active.config.players.get(v.nextTurn.player);
-        const numSims = turnPi?.type === 'localEngine' ? turnPi.emsim : this.emNumSims;
-        const temp    = turnPi?.type === 'localEngine' ? turnPi.temp  : this.emTemperature;
-        this.engineManager.fire(
-            this.activeIdx.slice(2),
-            this._active.config,
-            v.situations[v.plyCount].board,
-            moves,
-            this.engineManager.sessionId,
-            numSims,
-            temp,
-            (move, stone, aidata) => {
-                // The engine evaluated the position before its move.
-                const bs = this._active.bs;
-                bs.history[bs.history.length - 1].aidata = aidata;
-                if (!bs.makeMove(move, stone ?? undefined)) {
-                    console.error('em: engine returned an illegal move', move, stone);
-                    this.engineManager.cancel();
-                } else {
-                    this._active.displayPlyNum = this._active.bs.getView().plyCount;
-                    this._maybeFinish(this.activeIdx);
-                    if (this.engineManager.remainingMoves > 0) this._fireEngineMove();
-                }
-                this._render();
-            },
-            (e: any) => {
-                this._setCmdOutput(`Engine move failed: ${e?.message ?? 'unknown error'}`);
-                this._render();
-            },
-        );
+
+        const a = v.history[live].aidata;
+        if (!engineToMove || !isAIData(a)) return;
+        if (!ag.bs.makeMove(a.move.pos, a.move.stone ?? undefined)) {
+            console.error('em: engine returned an illegal move', a.move);
+            v.history[live].aidata = 'failed';
+            this.analysis.remainingMoves = 0;
+        } else {
+            if (this.analysis.remainingMoves > 0) this.analysis.remainingMoves--;
+            ag.displayPlyNum = ag.bs.getView().plyCount;
+            this._maybeFinish(this.activeIdx);
+        }
+        requestAnimationFrame(() => this._render());
     }
 
     private _render() {
@@ -1520,29 +1529,20 @@ export class Renderer {
             if (this.currentSidePanel === SidePanelContent.ConfigureViewport) this._renderConfigureViewport();
         }
         this.renderPopup();
-        if (this.autoForced && !this.selfPlay && !v.gameOver && this.activeIdx.startsWith('L_')) {
+        // Forced moves are left to an 'em' sequence in progress, which plays them itself.
+        if (this.autoForced && !this.selfPlay && !v.gameOver && this.activeIdx.startsWith('L_')
+            && this.analysis.remainingMoves === 0) {
             const legals = this._active.bs.legalPlaceList();
             if (legals.length === 0 || legals.length === 1) {
-                if (this.engineManager.running) return;
                 if (legals.length === 0) this._active.bs.makeMove(null);
                 else this._active.bs.makeMove(legals[0].pos, legals[0].stone);
                 this._active.displayPlyNum = this._active.bs.getView().plyCount;
                 this._maybeFinish(this.activeIdx);
                 requestAnimationFrame(() => this._render());
+                return;
             }
         }
-        // Auto-advance a 'localEngine' slot's turn - see _fireEngineMove()'s
-        // per-slot emsim/temp handling and PlayerType's own doc comment
-        // (shared/types.ts). Deduped per _lastAutoEngineAttempt so a failed
-        // attempt (plyCount unchanged) doesn't retry every _render() tick.
-        if (this.activeIdx.startsWith('L_') && !v.gameOver && !this.engineManager.running) {
-            const pi = this._active.config.players.get(v.nextTurn.player);
-            const attemptKey = `${this.activeIdx}:${v.plyCount}`;
-            if (pi?.type === 'localEngine' && this._lastAutoEngineAttempt !== attemptKey) {
-                this._lastAutoEngineAttempt = attemptKey;
-                if (this.engineManager.register(1)) this._fireEngineMove();
-            }
-        }
+        this._updateAnalysis(v);
     }
 
     private _renderMainBoard(v: BoardView) {
@@ -1576,7 +1576,7 @@ export class Renderer {
                       this.showIllegalMoves ? v.history[this._active.displayPlyNum].legalMoves.captures : null,
                       this.colorGen,
                       this.showTerritory ? v.history[this._active.displayPlyNum].score.territoryOwner : null,
-                      this.showTerritoryEstimate && aidata ? estimatedPointOwnership(aidata) : null,
+                      this.showTerritoryEstimate && isAIData(aidata) ? estimatedPointOwnership(aidata) : null,
                       this.showNodes,
                       this.selectingStone, this._active.viewport, () => this.nextGradientId++);
         if (this.selectingStone) {
@@ -2117,7 +2117,7 @@ export class Renderer {
     // Makes `id` the active game, stopping any in-flight engine request/self-play run on the
     // previous one. Caller is responsible for re-rendering afterward.
     private _switchToGame(id: string) {
-        this.engineManager.cancel();
+        this.analysis.cancel();
         this._cancelSelfPlay();
         this.activeIdx = id;
     }
@@ -3229,9 +3229,8 @@ export class Renderer {
     // players, same as online game creation does, but with local-specific
     // normalization: empty slots and discarded invites both become plain
     // 'local'; 'serverEngine' (online-only) becomes 'localEngine' (this
-    // game's own client-driven equivalent - see _fireEngineMove()'s
-    // auto-advance in _render()); 'local' passes through as-is. If any slot
-    // resolves to an invite, confirms via a popup first ("Ignore invited
+    // game's own client-driven equivalent - see _updateAnalysis()); 'local'
+    // passes through as-is. If any slot resolves to an invite, confirms via a popup first ("Ignore invited
     // players for new local game?") - the game (and onStarted) only proceed
     // if the user answers Yes; declining leaves the current game untouched.
     private _createLocalGame(bc: BoardConfig, boardSeed: number, onStarted?: () => void) {
@@ -3276,9 +3275,9 @@ export class Renderer {
     }
 
     private _registerGame(id: string, bs: BoardState, config: GameConfig, chat: ChatMessage[] = []): void {
-        this.engineManager.cancel();
+        this.analysis.cancel();
         this._cancelSelfPlay();
-        this.engineManager.sessionId = null;
+        this.analysis.sessionId = null;
         this.activeGames.set(id, {
             bs, config, displayPlyNum: 0, idxShowHistory: 0, randomEvaled: null,
             viewport: defaultViewport(bs.emb.embDim), rotationLocked: false, chat,
@@ -3295,8 +3294,8 @@ export class Renderer {
             this._setCmdOutput('Cannot withdraw moves from a finished game'); return false;
         }
         if (this.activeIdx.startsWith('O_')) { void this._requestWithdraw(toPly); return false; }
-        this.engineManager.cancel();
-        this.engineManager.sessionId = null;
+        this.analysis.cancel();
+        this.analysis.sessionId = null;
         return true;
     }
 
@@ -3447,12 +3446,19 @@ export class Renderer {
             if (this.activeIdx.startsWith('O_')) { this._setCmdOutput('Engine moves are disabled in online mode'); return; }
             const n = posInt(parts[1] ?? '1');
             if (n === null) { this._setCmdOutput('em: n must be a positive integer'); return; }
-            if (this.engineManager.register(n)) this._fireEngineMove();
-            else console.warn('em: engine move already in progress');
-            return;
+            const v = this._active.bs.getView();
+            if (v.gameOver) { console.warn('em: game is already over'); return; }
+            if (this._active.displayPlyNum !== v.plyCount) {
+                console.warn('em: not at live position (navigate to end first)'); return;
+            }
+            if (this.analysis.remainingMoves > 0) { console.warn('em: engine move already in progress'); return; }
+            // _updateAnalysis() plays the moves on the render that follows; em also retries the live
+            // ply's failed analysis.
+            this.analysis.remainingMoves = n;
+            if (v.history[v.plyCount].aidata === 'failed') v.history[v.plyCount].aidata = null;
         }
         else if (cmd === 'cem') {
-            this.engineManager.cancel();
+            this.analysis.cancel();
         }
         else if (cmd === 'emsim') {
             const n = posInt(parts[1]);
@@ -3759,7 +3765,7 @@ export class Renderer {
     }
 
     private _startSelfPlay() {
-        this.engineManager.cancel();
+        this.analysis.cancel();
         const tick = () => {
             if (!this.selfPlay) return;
             const end = Date.now() + 40;
@@ -3792,7 +3798,7 @@ export class Renderer {
     }
 
     // Stops self-play if it's running - called everywhere activeIdx switches, alongside the
-    // existing engineManager.cancel() call. Self-play's tick() operates on whatever this._active
+    // existing analysis.cancel() call. Self-play's tick() operates on whatever this._active
     // currently is, not a captured reference to the game it started on, so switching away while
     // it's running would otherwise keep mutating whichever game gets switched to.
     private _cancelSelfPlay(): void {
@@ -3819,7 +3825,7 @@ export class Renderer {
         if (this.activeIdx.startsWith('O_')) {
             if (this._isMyTurn()) void this._submitOnlineMove(moveIndex, stone);
         } else {
-            this.engineManager.cancel();
+            this.analysis.cancel();
             this._active.bs.makeMove(moveIndex, stone);
             this._active.displayPlyNum = this._active.bs.getView().plyCount;
             this._maybeFinish(this.activeIdx);
