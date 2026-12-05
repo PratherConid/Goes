@@ -423,6 +423,24 @@ BUILTIN_FUNCTIONS['rasterizeString'] = {
     },
 };
 
+// `randInt(a, b)`: an integer drawn uniformly from a..b inclusive - one draw from `random`, scaled
+// the same way randomlyRemove()/randomlyTake() scale their own draws. Both arguments must be
+// integers with a <= b, checked at evaluation time like range's own integer checks.
+BUILTIN_FUNCTIONS['randInt'] = {
+    checkCall: fixedSignature([NUMBER_TYPE, NUMBER_TYPE], NUMBER_TYPE),
+    call(args, { random }) {
+        const a = (args[0] as { value: number }).value;
+        const b = (args[1] as { value: number }).value;
+        [a, b].forEach((n, i) => {
+            if (!Number.isInteger(n))
+                throw new Error(`cleg: 'randInt' argument ${i + 1} must be an integer, got ${n}`);
+        });
+        if (a > b)
+            throw new Error(`cleg: 'randInt' requires a <= b, got ${a} > ${b}`);
+        return { kind: 'number', value: a + Math.floor(random.next() * (b - a + 1)) };
+    },
+};
+
 // `abs(x)`/`sqrt(x)`: fixed-signature `number -> number`, built with fixedSignature(...) like
 // mkEdge/mkTri/mkQuad below. `sqrt` throws at evaluation time for a negative `x` (not statically
 // knowable from `number`'s type alone) rather than returning NaN, matching every other cleg

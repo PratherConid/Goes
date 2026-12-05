@@ -787,6 +787,23 @@ const std::unordered_map<std::string, BuiltinFunction>& builtin_functions() {
             },
         };
 
+        // Mirrors shared/clegEval.ts's BUILTIN_FUNCTIONS['randInt'].
+        m["randInt"] = BuiltinFunction{
+            fixed_signature({NUMBER_TYPE, NUMBER_TYPE}, NUMBER_TYPE),
+            [](const std::vector<ClegValue>& args, GlobalInfo& globals) {
+                double a = args[0].number, b = args[1].number;
+                for (int i = 0; i < 2; i++)
+                    if (!is_integer(args[i].number))
+                        throw std::runtime_error(
+                            "cleg: 'randInt' argument " + std::to_string(i + 1) + " must be an integer, got " +
+                            format_number_display(args[i].number));
+                if (a > b)
+                    throw std::runtime_error(
+                        "cleg: 'randInt' requires a <= b, got " + format_number_display(a) + " > " + format_number_display(b));
+                return make_number(a + std::floor(globals.random.next() * (b - a + 1)));
+            },
+        };
+
         // Mirrors shared/clegEval.ts's BUILTIN_FUNCTIONS['abs']/['sqrt'].
         m["abs"] = BuiltinFunction{
             fixed_signature({NUMBER_TYPE}, NUMBER_TYPE),

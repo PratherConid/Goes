@@ -153,6 +153,8 @@ ai/build/goes_train --game-config public/game_presets/13x13_two_ply_go.json --li
 ai/build/goes_train --game-config public/game_presets/13x13_4_color_go.json --linear-move-bound 4 6 --gamegen-batch-size 256 --iterations 1000 --cnn2d-hidden-dim 128 --min-rows 10000
 
 ai/build/goes_train --game-config public/game_presets/go.json --board-config public/board_presets/rect_13_13_nice_drop_0.05.cleg --linear-move-bound 1.5 2.5 --gamegen-batch-size 256 --iterations 1000 --cnn2d-hidden-dim 128 --min-rows 10000
+
+ai/build/goes_train --game-config public/game_presets/go.json --board-config public/board_presets/rect_7_7_to_13_13.cleg --side-lens 13,13 --linear-move-bound 1.5 2.5 --gamegen-batch-size 256 --iterations 1000 --cnn2d-hidden-dim 128 --min-rows 10000
 ```
 
 **Windows:**

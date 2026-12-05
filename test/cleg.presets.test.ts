@@ -93,7 +93,7 @@ const BOARD_PRESET_GOLDEN: Record<string, { N: number; edges: number }> = {
 // tripped by any internal reordering of random draws even when the board's shape is unaffected.
 // Presets that use one of these still get evaluated below (so a genuine crash/error is still
 // caught), just not checked against a golden N/edge count.
-const RANDOM_BUILTIN_NAMES = ['rrmp', 'rrmn', 'rpkp', 'rpkn', 'randRmN', 'randRmP', 'randTakeN', 'randTakeP'];
+const RANDOM_BUILTIN_NAMES = ['rrmp', 'rrmn', 'rpkp', 'rpkn', 'randRmN', 'randRmP', 'randTakeN', 'randTakeP', 'randInt'];
 const RANDOM_BUILTIN_RE = new RegExp(`\\b(${RANDOM_BUILTIN_NAMES.join('|')})\\b`);
 
 test('every public/board_presets/*.cleg file parses and evaluates without throwing, and every ' +

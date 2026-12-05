@@ -196,6 +196,7 @@
  *     in the language has a defined equality (see hasCheckCall in shared/clegEval.ts).
  *   - `randRmN`/`randRmP` - a set with elements removed uniformly at random, by count or by portion,
  *     mirroring shared/selector.ts's own `(rrmn <num> SEL)`/`(rrmp <num> SEL)`.
+ *   - `randInt(a, b)` - an integer drawn uniformly from a..b inclusive.
  *
  * Every BoardModifier kind except `Prod`/`Repeat` (handled elsewhere) has its own constructor
  * builtin - `nis`, `eis`, `rectify`, `edgeSplit`, `mergeClose`, `triangleForm`, `quadForm`, `form`,

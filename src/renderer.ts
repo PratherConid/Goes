@@ -81,7 +81,7 @@ const _boardConfigNames = [
     'threeRing_5_10.5_7_12.5_9_14.5', 'biborder_3_tri_3_fractaldrop_3_0.05', 'coin_5_4_9.5',
     'str_go_40_40',
     'rect_7_7_diag_ortho_3_0.5', 'rect_7_7_bishop_ortho_3_0.5', 'rect_6_6_knight_ortho_4_0.5', 'cuboid_5_5_5_diag_ortho_3_0.5', 'soccer_ball', 'heart_9.5', 'teardrop_24.5', 'racket_24.5_10_1.5',
-    'rect_13_13_nice_drop_0.05',
+    'rect_13_13_nice_drop_0.05', 'rect_7_7_to_13_13',
 ];
 
 
@@ -2144,6 +2144,9 @@ export class Renderer {
             ${row('randTakeP(set, num)',
                 'Randomly keeps a portion of a set: num (a nonnegative fraction) times the set\'s own '
                 + 'size, rounded down - the take-instead-of-remove counterpart of randRmP')}
+            ${row('randInt(a, b)',
+                'An integer drawn uniformly at random from a to b inclusive - a and b must be integers '
+                + 'with a <= b')}
             ${row('mkEdge(a, b)', 'Builds an edge value between node indices a and b')}
             ${row('mkTri(a, b, c)', 'Builds a triangle (simp) value from three node indices - sugar for mkSimp(a, b, c)')}
             ${row('mkSimp(a, b, c, ...)',

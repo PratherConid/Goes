@@ -1,0 +1,1 @@
+rectB(randInt(7, 13), randInt(7, 13));
