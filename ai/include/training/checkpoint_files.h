@@ -16,9 +16,12 @@
 //                             uses)
 //   <arch>_<iter>_traj.json   that iteration's self-play games (SelfPlayRunner's trajectory format)
 //   trainer/                  what --resume needs: model.pt, weight_average.pt, optimizer.pt, state.json
+//   extra_configs/*.json      optional, added by hand: more game configs goes_server serves with this
+//                             directory's model, differing from <arch>_config.json only in boardDescr
 // <iter> is zero-padded to 6 digits.
 
 inline constexpr std::string_view kConfigSuffix = "_config.json";
+inline constexpr std::string_view kExtraConfigsDir = "extra_configs";
 inline constexpr std::string_view kModelSuffix = ".pt";
 inline constexpr std::string_view kTrajectorySuffix = "_traj.json";
 
@@ -62,4 +65,15 @@ inline std::optional<std::filesystem::path> find_config_json(const std::filesyst
         if (name.size() > kConfigSuffix.size() && name.ends_with(kConfigSuffix)) return e.path();
     }
     return std::nullopt;
+}
+
+// The *.json files in `dir`/kExtraConfigsDir, sorted by name; empty if there's no such directory.
+inline std::vector<std::filesystem::path> extra_config_files(const std::filesystem::path& dir) {
+    std::vector<std::filesystem::path> files;
+    auto extra_dir = dir / kExtraConfigsDir;
+    if (!std::filesystem::is_directory(extra_dir)) return files;
+    for (auto& e : std::filesystem::directory_iterator(extra_dir))
+        if (e.is_regular_file() && e.path().extension() == ".json") files.push_back(e.path());
+    std::sort(files.begin(), files.end());
+    return files;
 }

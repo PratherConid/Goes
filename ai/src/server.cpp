@@ -68,8 +68,8 @@
 // server instead scans ckpt_dir's subdirectories once (cached in
 // ServerState::checkpoint_index; directories created after that first scan
 // need a server restart to be picked up) and matches a request's GameConfig
-// against each directory's stored one via weak_equal() (game/game_config.h) - see
-// find_checkpoint_dir(), below. Models are then loaded lazily on first
+// against each directory's stored ones (its own config and any extra_configs/*.json)
+// via weak_equal() (game/game_config.h) - see find_checkpoint_dir(), below. Models are then loaded lazily on first
 // request for each matched directory and cached by that directory name.
 #include "game/board_config.h"
 #include "game/cleg_eval.h"
@@ -164,8 +164,8 @@ struct ServerState {
     std::unordered_map<std::string, AnyModel> models;
     std::unordered_map<std::string, std::unique_ptr<SessionState>> sessions;  // at most kMaxSessions
     uint64_t session_clock = 0;  // ticks at each request that uses or creates a session
-    // (checkpoint directory name, its stored GameConfig) for every
-    // subdirectory of ckpt_dir - populated lazily, once, on the first /move
+    // (checkpoint directory name, a stored GameConfig) for every stored config
+    // of every subdirectory of ckpt_dir - populated lazily, once, on the first /move
     // request (see find_checkpoint_dir()). Checkpoint directories created
     // after that first scan are not picked up without a server restart.
     //
@@ -249,10 +249,13 @@ static void replay_tail(BoardState& state, const std::vector<MoveRef>& moves, si
     if (rit != resigns.end()) for (int p : rit->second) state.resign(p);
 }
 
-// The name of the first checkpoint directory whose stored GameConfig weak_equal()s request_cfg
-// (game/game_config.h); throws if none does. The first call scans ss.ckpt_dir's subdirectories
-// into ss.checkpoint_index (see that field for the no-live-refresh caveat), skipping with a warning
-// any whose config can't be read or parsed, and stores the index only once the scan has finished.
+// The name of the first checkpoint directory with a stored GameConfig that weak_equal()s request_cfg
+// (game/game_config.h); throws if none does. A directory's stored configs are its own
+// <arch>_config.json, then its extra_configs/*.json (training/checkpoint_files.h). The first call
+// scans ss.ckpt_dir's subdirectories into ss.checkpoint_index (see that field for the no-live-refresh
+// caveat), skipping with a warning any config that can't be read or parsed, and any extra config that
+// differs from its directory's own config in more than boardDescr (the rest decides the model's
+// input layout), and stores the index only once the scan has finished.
 static const std::string& find_checkpoint_dir(ServerState& ss, const GameConfig& request_cfg) {
     if (!ss.checkpoint_index.has_value()) {
         std::vector<std::pair<std::string, GameConfig>> index;
@@ -261,12 +264,30 @@ static const std::string& find_checkpoint_dir(ServerState& ss, const GameConfig&
                 if (!e.is_directory()) continue;
                 auto cfg_path = find_config_json(e.path());
                 if (!cfg_path.has_value()) continue;
-                try {
-                    json cfg_json = json::parse(std::ifstream(*cfg_path));
-                    index.emplace_back(e.path().filename().string(), parse_game_cfg(cfg_json));
-                } catch (const std::exception& ex) {
-                    std::cerr << "[inference] Skipping checkpoint " << e.path().filename().string()
-                              << " - unreadable config " << cfg_path->filename() << ": " << ex.what() << "\n";
+                const std::string tag = e.path().filename().string();
+                auto read_cfg = [&](const fs::path& path) -> std::optional<GameConfig> {
+                    try {
+                        return parse_game_cfg(json::parse(std::ifstream(path)));
+                    } catch (const std::exception& ex) {
+                        std::cerr << "[inference] Skipping config " << path << " of checkpoint " << tag
+                                  << " - unreadable: " << ex.what() << "\n";
+                        return std::nullopt;
+                    }
+                };
+                auto own = read_cfg(*cfg_path);
+                if (!own) continue;
+                index.emplace_back(tag, *own);
+                for (const auto& extra_path : extra_config_files(e.path())) {
+                    auto extra = read_cfg(extra_path);
+                    if (!extra) continue;
+                    GameConfig rebased = *extra;
+                    rebased.board_descr = own->board_descr;
+                    if (!weak_equal(rebased, *own)) {
+                        std::cerr << "[inference] Skipping config " << extra_path << " of checkpoint " << tag
+                                  << " - differs from " << cfg_path->filename() << " in more than boardDescr\n";
+                        continue;
+                    }
+                    index.emplace_back(tag, std::move(*extra));
                 }
             }
         }

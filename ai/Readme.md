@@ -175,6 +175,8 @@ a new, unique directory every run, never reused implicitly:
 - `<arch>_XXXXXX_traj.json` - that iteration's self-play games (see **Self-Play**)
 - `trainer/` - what `--resume` needs: the trained model, its weight average, the optimizer and the
   loop's counters (`state.json`)
+- `extra_configs/*.json` - optional, added by hand: more game configs the server also serves with
+  this run's model (see **Checkpoint Directories and Matching**)
 
 To continue a run later, pass `--resume <hash>` (printed at startup; it is also the directory name) -
 this validates that the current `--game-config`/`--board-config`/architecture flags match the saved config exactly,
@@ -260,7 +262,7 @@ ai\build\Release\goes_server --checkpoint-dir ai\checkpoints --port 8765
     - `session_id`: include in the next request for this game to reuse the cached board state
   - The server caches a live `BoardState` per `session_id`. On each request it finds the longest common prefix of the stored and incoming move lists (comparing both `pos` and `stone`) and withdraws/advances the cached state when cheaper than a full replay, then verifies the result against the `board` field. A full replay issues a new `session_id` and drops the old session. At most 64 sessions are kept, evicting the least recently used; a request whose `session_id` was evicted just takes the full-replay path.
   - Requests are handled one at a time.
-  - Checkpoint directories are opaque hash names, not derivable from `config` - the server scans the `--checkpoint-dir` directory's subdirectories once (first request only; later-created directories need a server restart to be picked up) and matches `config` against each directory's saved config via `weak_equal()` (see **Checkpoint Directories and Matching**, below). The matched directory's model is then loaded lazily on first use and cached.
+  - Checkpoint directories are opaque hash names, not derivable from `config` - the server scans the `--checkpoint-dir` directory's subdirectories once (first request only; later-created directories need a server restart to be picked up) and matches `config` against each directory's saved configs (its own and any `extra_configs/*.json`) via `weak_equal()` (see **Checkpoint Directories and Matching**, below). The matched directory's model is then loaded lazily on first use and cached.
 - `GET /health` — returns `{status, loaded_tags, device}`.
 
 `goes_server` accepts `--checkpoint-dir PATH` (default `ai/checkpoints`), `--port N` (default `8765`), `--sims N` (default number of MCTS simulations, default `200`, must be `>= 1`), `--temperature F` (default `0.0` = the search's best move) and `--cpu` (force CPU even if CUDA is available). The `GOES_CHECKPOINT_DIR`, `GOES_NUM_SIMS` and `GOES_TEMPERATURE` environment variables override the checkpoint directory, default simulation count and default temperature respectively (they are applied after the flags, so they win).
@@ -428,6 +430,15 @@ values may differ between the request and the matched checkpoint. (`boardSeed` i
 training gives every self-play thread a board of its own, from its own seed.) `parse_game_cfg()`
 re-prints `boardDescr` the way `unparseCleg()` does - the form the web UI sends - so a program's
 whitespace and formatting don't affect matching.
+
+A directory can also serve boards other than its training board: each `extra_configs/*.json` file
+in it (a full game config, e.g. a copy of a `public/game_presets/` file) is matched like the
+directory's own config and selects the same model. An extra config must equal the directory's own
+config on every `weak_equal()` field except `boardDescr`, since those fields decide the model's input
+layout; the server skips one that doesn't, with a warning. The board must still fit the model's
+input (`nBound`, `sideLens` at `embedScale` - see **Input Features**), else the request fails. For
+example, a `rect_7_7_to_13_13` run can serve 9x9 games with a copy of
+`public/game_presets/9x9_go.json` in its `extra_configs/`.
 
 The matched directory's model is loaded on its first request and cached: the newest
 `<arch>_XXXXXX.pt` of the architecture named by the directory's `<arch>_config.json` (a run directory
